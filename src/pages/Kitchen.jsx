@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, baht, timeAgo, clock, STATUS_LABEL } from '../api.js';
+import { api, baht, timeAgo, clock, STATUS_LABEL, beep } from '../api.js';
 import { usePolling } from '../usePolling.js';
 import StaffGate from '../components/StaffGate.jsx';
 
@@ -8,22 +8,6 @@ const COLUMNS = [
   { status: 'preparing', title: 'กำลังทำ', next: 'ready', action: 'ทำเสร็จ' },
   { status: 'ready', title: 'พร้อมเสิร์ฟ', next: 'served', action: 'เสิร์ฟแล้ว' },
 ];
-
-function beep() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    [0, 0.25].forEach((t) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.frequency.value = 880;
-      g.gain.setValueAtTime(0.25, ctx.currentTime + t);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.2);
-      o.connect(g).connect(ctx.destination);
-      o.start(ctx.currentTime + t);
-      o.stop(ctx.currentTime + t + 0.2);
-    });
-  } catch { /* audio not allowed yet */ }
-}
 
 export default function Kitchen() {
   return <StaffGate title="หน้าจอครัว (KDS)">{({ logout }) => <Board logout={logout} />}</StaffGate>;

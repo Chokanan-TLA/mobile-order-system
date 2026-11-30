@@ -97,3 +97,52 @@ test('unavailable item cannot be ordered', async () => {
   });
   assert.equal(r.status, 409);
 });
+
+test('bill request shows on tables, checkout saves the bill and clears the table', async () => {
+  const tables = await (await fetch(`${base}/admin/tables`, { headers: staff })).json();
+  const t = tables[3];
+  const menu = await (await fetch(`${base}/menu`)).json();
+  const tea = menu.items.find((i) => i.name === 'ชาไทยเย็น'); // 45, sweet + size required
+  const order = (qty) => fetch(`${base}/orders`, {
+    method: 'POST', headers: json,
+    body: JSON.stringify({ tableToken: t.token, items: [{ menuItemId: tea.id, qty, choices: { 0: [0], 1: [1] } }] }),
+  });
+  await order(1);
+  await order(2);
+
+  // Customer sees merged lines on the bill: 3 x (45+10) = 165
+  const bill = await (await fetch(`${base}/tables/${t.token}/bill`)).json();
+  assert.equal(bill.total, 165);
+  assert.equal(bill.items.length, 1);
+  assert.equal(bill.items[0].qty, 3);
+
+  await fetch(`${base}/tables/${t.token}/requests`, { method: 'POST', headers: json, body: JSON.stringify({ type: 'bill' }) });
+  let row = (await (await fetch(`${base}/admin/tables`, { headers: staff })).json()).find((x) => x.id === t.id);
+  assert.ok(row.bill_requested_at);
+  assert.equal(row.bill_total, 165);
+
+  const paid = await (await fetch(`${base}/admin/tables/${t.id}/checkout`, { method: 'POST', headers: staff, body: '{}' })).json();
+  assert.equal(paid.total, 165);
+  assert.ok(paid.id);
+
+  row = (await (await fetch(`${base}/admin/tables`, { headers: staff })).json()).find((x) => x.id === t.id);
+  assert.equal(row.bill_requested_at, null);
+  assert.equal(row.bill_total, 0);
+  assert.equal((await (await fetch(`${base}/tables/${t.token}/requests`)).json()).length, 0);
+});
+
+test('sales report sums orders by day, month and year', async () => {
+  const now = new Date(Date.now() + 7 * 3600e3); // Bangkok
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth() + 1;
+  const day = await (await fetch(`${base}/admin/reports/sales?group=day&year=${y}&month=${m}`, { headers: staff })).json();
+  assert.ok(day.totals.revenue > 0);
+  assert.equal(day.quick.today, day.totals.revenue);
+  assert.ok(day.top.length > 0);
+  const month = await (await fetch(`${base}/admin/reports/sales?group=month&year=${y}`, { headers: staff })).json();
+  assert.equal(month.totals.revenue, day.totals.revenue);
+  const year = await (await fetch(`${base}/admin/reports/sales?group=year`, { headers: staff })).json();
+  assert.equal(year.buckets.length, 1);
+  assert.equal(year.quick.this_year, year.totals.revenue);
+  assert.equal((await fetch(`${base}/admin/reports/sales`)).status, 401);
+});

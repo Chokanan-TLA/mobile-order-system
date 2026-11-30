@@ -1,0 +1,174 @@
+import { useEffect, useState } from 'react';
+import { api, baht } from '../api.js';
+
+const MODES = [
+  ['day', 'รายวัน'],
+  ['month', 'รายเดือน'],
+  ['year', 'รายปี'],
+];
+const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const MONTHS_FULL = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+const be = (y) => Number(y) + 543; // Thai Buddhist year
+
+const pad = (n) => String(n).padStart(2, '0');
+
+// Every day of the month / month of the year, so days without sales show as 0.
+function fillBuckets(data) {
+  const byKey = new Map(data.buckets.map((b) => [b.period, b]));
+  let keys;
+  if (data.group === 'day') {
+    const days = new Date(data.year, data.month, 0).getDate();
+    keys = Array.from({ length: days }, (_, i) => `${data.year}-${pad(data.month)}-${pad(i + 1)}`);
+  } else if (data.group === 'month') {
+    keys = Array.from({ length: 12 }, (_, i) => `${data.year}-${pad(i + 1)}`);
+  } else {
+    keys = data.buckets.map((b) => b.period);
+  }
+  return keys.map((k) => byKey.get(k) ?? { period: k, orders: 0, revenue: 0 });
+}
+
+function label(group, period, short = false) {
+  const [y, m, d] = period.split('-').map(Number);
+  if (group === 'day') return short ? String(d) : `${d} ${MONTHS[m - 1]} ${be(y)}`;
+  if (group === 'month') return short ? MONTHS[m - 1] : `${MONTHS_FULL[m - 1]} ${be(y)}`;
+  return `${be(y)}`;
+}
+
+export default function Reports() {
+  const today = new Date();
+  const [group, setGroup] = useState('day');
+  const [year, setYear] = useState(today.getFullYear());
+  const [month, setMonth] = useState(today.getMonth() + 1);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setError('');
+    api(`/admin/reports/sales?group=${group}&year=${year}&month=${month}`, { staff: true })
+      .then(setData)
+      .catch((e) => setError(e.message));
+  }, [group, year, month]);
+
+  const rows = data ? fillBuckets(data) : [];
+  const max = Math.max(1, ...rows.map((r) => r.revenue));
+  const years = Array.from({ length: 6 }, (_, i) => today.getFullYear() - i);
+
+  const title =
+    group === 'day' ? `ยอดขายรายวัน · ${MONTHS_FULL[month - 1]} ${be(year)}`
+      : group === 'month' ? `ยอดขายรายเดือน · ปี ${be(year)}`
+        : 'สรุปยอดขายรายปี';
+
+  const downloadCsv = () => {
+    const lines = [['ช่วงเวลา', 'จำนวนออเดอร์', 'ยอดขาย (บาท)'], ...rows.map((r) => [label(group, r.period), r.orders, r.revenue]),
+      ['รวม', data.totals.orders, data.totals.revenue]];
+    const csv = '﻿' + lines.map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `sales-${group}-${group === 'day' ? `${year}-${pad(month)}` : group === 'month' ? year : 'all'}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  return (
+    <div className="reports">
+      <div className="row between wrap gap no-print">
+        <h2>สรุปยอดขาย</h2>
+        <div className="row gap">
+          <button className="btn ghost small" disabled={!data} onClick={downloadCsv}>ดาวน์โหลด CSV</button>
+          <button className="btn ghost small" disabled={!data} onClick={() => window.print()}>พิมพ์รายงาน</button>
+        </div>
+      </div>
+
+      {data && (
+        <div className="stat-row">
+          <div className="stat"><div className="muted small">วันนี้</div><div className="stat-num">{baht(data.quick.today)}</div></div>
+          <div className="stat"><div className="muted small">เดือนนี้</div><div className="stat-num">{baht(data.quick.this_month)}</div></div>
+          <div className="stat"><div className="muted small">ปีนี้</div><div className="stat-num">{baht(data.quick.this_year)}</div></div>
+        </div>
+      )}
+
+      <div className="row gap wrap no-print">
+        <nav className="seg">
+          {MODES.map(([k, l]) => (
+            <button key={k} className={group === k ? 'active' : ''} onClick={() => setGroup(k)}>{l}</button>
+          ))}
+        </nav>
+        {group === 'day' && (
+          <select value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+            {MONTHS_FULL.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
+          </select>
+        )}
+        {group !== 'year' && (
+          <select value={year} onChange={(e) => setYear(Number(e.target.value))}>
+            {years.map((y) => <option key={y} value={y}>พ.ศ. {be(y)}</option>)}
+          </select>
+        )}
+      </div>
+
+      {error && <p className="error">{error}</p>}
+      {!data && !error && <div className="spinner" />}
+      {data && (
+        <>
+          <div className="report-card">
+            <div className="row between wrap gap">
+              <h3>{title}</h3>
+              <div className="row gap wrap small">
+                <span>ยอดรวม <strong className="brand">{baht(data.totals.revenue)}</strong></span>
+                <span className="muted">· {data.totals.orders.toLocaleString('th-TH')} ออเดอร์</span>
+                <span className="muted">· เฉลี่ย {baht(data.totals.orders ? Math.round(data.totals.revenue / data.totals.orders) : 0)}/ออเดอร์</span>
+              </div>
+            </div>
+            {rows.length === 0 ? (
+              <p className="muted center">ยังไม่มียอดขาย</p>
+            ) : (
+              <div className={`bars bars-${group}`}>
+                {rows.map((r) => (
+                  <div key={r.period} className="bar-col" title={`${label(group, r.period)}: ${baht(r.revenue)} (${r.orders} ออเดอร์)`}>
+                    <div className="bar-track"><div className="bar" style={{ height: `${(r.revenue / max) * 100}%` }} /></div>
+                    <div className="bar-label">{label(group, r.period, true)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="report-grid">
+            <table className="grid">
+              <thead><tr><th>{group === 'day' ? 'วันที่' : group === 'month' ? 'เดือน' : 'ปี'}</th><th className="num">ออเดอร์</th><th className="num">ยอดขาย</th></tr></thead>
+              <tbody>
+                {rows.filter((r) => r.orders > 0 || group !== 'day').map((r) => (
+                  <tr key={r.period} className={r.orders ? '' : 'dim'}>
+                    <td>
+                      {group === 'year' || group === 'month' ? (
+                        <button className="link" onClick={() => {
+                          const [y, m] = r.period.split('-').map(Number);
+                          setYear(y);
+                          if (group === 'month') { setMonth(m); setGroup('day'); } else setGroup('month');
+                        }}>{label(group, r.period)}</button>
+                      ) : label(group, r.period)}
+                    </td>
+                    <td className="num">{r.orders.toLocaleString('th-TH')}</td>
+                    <td className="num">{baht(r.revenue)}</td>
+                  </tr>
+                ))}
+                {group === 'day' && data.totals.orders === 0 && <tr><td colSpan={3} className="muted center">ยังไม่มียอดขายในเดือนนี้</td></tr>}
+              </tbody>
+              <tfoot><tr><th>รวม</th><th className="num">{data.totals.orders.toLocaleString('th-TH')}</th><th className="num">{baht(data.totals.revenue)}</th></tr></tfoot>
+            </table>
+
+            <table className="grid">
+              <thead><tr><th>เมนูขายดี</th><th className="num">จำนวน</th><th className="num">ยอดขาย</th></tr></thead>
+              <tbody>
+                {data.top.map((t, i) => (
+                  <tr key={t.name}><td>{i + 1}. {t.name}</td><td className="num">{t.qty.toLocaleString('th-TH')}</td><td className="num">{baht(t.revenue)}</td></tr>
+                ))}
+                {data.top.length === 0 && <tr><td colSpan={3} className="muted center">—</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small">นับจากทุกออเดอร์ที่ไม่ถูกยกเลิก ตามเวลาประเทศไทย</p>
+        </>
+      )}
+    </div>
+  );
+}

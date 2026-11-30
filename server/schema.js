@@ -57,6 +57,18 @@ export const SCHEMA_SQL = [
     handled_at TIMESTAMPTZ
   )`,
   `CREATE INDEX IF NOT EXISTS service_requests_open_idx ON service_requests(status, created_at)`,
+  // A closed (paid) bill. items: [{ name, qty, unit_price, options, line_total }]
+  `CREATE TABLE IF NOT EXISTS bills (
+    id SERIAL PRIMARY KEY,
+    table_id INTEGER REFERENCES tables(id) ON DELETE SET NULL,
+    table_name TEXT NOT NULL,
+    order_count INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    items JSONB NOT NULL DEFAULT '[]'::jsonb,
+    opened_at TIMESTAMPTZ NOT NULL,
+    paid_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS bills_paid_idx ON bills(paid_at)`,
 ];
 
 export function newToken() {

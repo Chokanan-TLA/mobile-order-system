@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
-import { api, baht } from '../api.js';
+import { api, baht, timeAgo, beep } from '../api.js';
+import { usePolling } from '../usePolling.js';
 import StaffGate from '../components/StaffGate.jsx';
+import MenuImage from '../components/MenuImage.jsx';
+import Reports from './Reports.jsx';
 
 export default function Admin() {
   return <StaffGate title="หลังร้าน (Admin)">{({ logout }) => <AdminPanel logout={logout} />}</StaffGate>;
@@ -9,13 +13,34 @@ export default function Admin() {
 
 function AdminPanel({ logout }) {
   const [tab, setTab] = useState('menu');
+  // Tables are polled here (not only on their tab) so a bill request is
+  // noticed with a sound and a badge whichever tab is open.
+  const [tables, setTables] = useState(null);
+  const seenBills = useRef(null);
+  const loadTables = async () => {
+    try {
+      const list = await api('/admin/tables', { staff: true });
+      const open = new Set(list.filter((t) => t.bill_requested_at).map((t) => t.id));
+      if (seenBills.current && [...open].some((id) => !seenBills.current.has(id))) beep();
+      seenBills.current = open;
+      setTables(list);
+    } catch (e) {
+      if (e.status === 401) logout();
+    }
+  };
+  usePolling(loadTables, 5000, []);
+  const billCount = (tables || []).filter((t) => t.bill_requested_at).length;
+
   return (
     <div className="admin">
       <header className="admin-header no-print">
         <h1>หลังร้าน</h1>
         <nav className="tabs">
-          {[['menu', 'เมนู'], ['categories', 'หมวดหมู่'], ['tables', 'โต๊ะ & QR Code']].map(([k, label]) => (
-            <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
+          {[['menu', 'เมนู'], ['categories', 'หมวดหมู่'], ['tables', 'โต๊ะ & QR Code'], ['reports', 'ยอดขาย']].map(([k, label]) => (
+            <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>
+              {label}
+              {k === 'tables' && billCount > 0 && <span className="alert-count" title="โต๊ะที่ขอเช็คบิล">{billCount}</span>}
+            </button>
           ))}
         </nav>
         <div className="row gap">
@@ -26,7 +51,8 @@ function AdminPanel({ logout }) {
       <main className="admin-main">
         {tab === 'menu' && <MenuAdmin />}
         {tab === 'categories' && <CategoryAdmin />}
-        {tab === 'tables' && <TableAdmin />}
+        {tab === 'tables' && <TableAdmin tables={tables} reload={loadTables} />}
+        {tab === 'reports' && <Reports />}
       </main>
     </div>
   );
@@ -70,7 +96,12 @@ function MenuAdmin() {
         <tbody>
           {menu.items.map((i) => (
             <tr key={i.id} className={i.available ? '' : 'dim'}>
-              <td><strong>{i.name}</strong><div className="muted small clamp">{i.description}</div></td>
+              <td>
+                <div className="row gap">
+                  <MenuImage className="thumb" src={i.image_url} name={i.name} />
+                  <div><strong>{i.name}</strong><div className="muted small clamp">{i.description}</div></div>
+                </div>
+              </td>
               <td>{catName(i.category_id)}</td>
               <td>{baht(i.price)}</td>
               <td className="small">{i.options.map((g) => g.name).join(', ') || '—'}</td>
@@ -125,7 +156,8 @@ function ItemEditor({ item, cats, onClose, onSaved }) {
           </label>
           <label className="field"><span>ลำดับการแสดง</span><input type="number" value={f.sort_order} onChange={(e) => set('sort_order', e.target.value)} /></label>
           <label className="field span2"><span>คำอธิบาย</span><input value={f.description} onChange={(e) => set('description', e.target.value)} /></label>
-          <label className="field span2"><span>URL รูปภาพ</span><input value={f.image_url} placeholder="https://..." onChange={(e) => set('image_url', e.target.value)} /></label>
+          <label className="field span2"><span>URL รูปภาพ</span><input value={f.image_url} placeholder="https://..." onChange={(e) => set('image_url', e.target.value.trim())} /></label>
+          {f.image_url && <ImagePreview url={f.image_url} />}
           <label className="row gap"><input type="checkbox" checked={f.available} onChange={(e) => set('available', e.target.checked)} /> พร้อมขาย</label>
         </div>
 
@@ -205,18 +237,50 @@ function CategoryAdmin() {
   );
 }
 
+function ImagePreview({ url }) {
+  const [state, setState] = useState('loading');
+  useEffect(() => setState('loading'), [url]);
+  const bad = !/^https?:\/\//i.test(url);
+  return (
+    <div className="span2 img-preview">
+      {!bad && (
+        <img src={url} alt="" referrerPolicy="no-referrer" onLoad={() => setState('ok')} onError={() => setState('error')} style={{ display: state === 'ok' ? 'block' : 'none' }} />
+      )}
+      <div className="small">
+        {bad && <span className="error">ลิงก์ต้องขึ้นต้นด้วย https://</span>}
+        {!bad && state === 'loading' && <span className="muted">กำลังโหลดรูป...</span>}
+        {!bad && state === 'ok' && <span className="ok">✓ รูปนี้แสดงได้</span>}
+        {!bad && state === 'error' && (
+          <span className="error">
+            โหลดรูปจากลิงก์นี้ไม่ได้ ลิงก์ต้องเป็นไฟล์รูปโดยตรง (เปิดแล้วเห็นแค่รูป) และเว็บต้นทางต้องอนุญาตให้เว็บอื่นแสดงรูป
+            ลองคลิกขวาที่รูป → "คัดลอกที่อยู่รูปภาพ" หรือใช้ลิงก์จากที่ฝากรูป เช่น Google Drive แบบสาธารณะ / Imgur
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ---------------- Tables & QR ----------------
-function TableAdmin() {
-  const [tables, reload] = useLoad('/admin/tables');
+function TableAdmin({ tables, reload }) {
   const [name, setName] = useState('');
   const [qrs, setQrs] = useState({});
+  const [billFor, setBillFor] = useState(null);
+  const [now, setNow] = useState(Date.now());
   const origin = window.location.origin;
+  const tokens = (tables || []).map((t) => `${t.id}:${t.token}`).join(',');
 
   useEffect(() => {
     if (!tables) return;
     Promise.all(tables.map(async (t) => [t.id, await QRCode.toDataURL(`${origin}/t/${t.token}`, { width: 360, margin: 1 })]))
       .then((pairs) => setQrs(Object.fromEntries(pairs)));
-  }, [tables, origin]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tokens, origin]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(t);
+  }, []);
 
   if (!tables) return <div className="spinner" />;
 
@@ -224,6 +288,7 @@ function TableAdmin() {
     await api(path, { method, body, staff: true }).catch((e) => alert(e.message));
     reload();
   };
+  const requested = tables.filter((t) => t.bill_requested_at);
 
   return (
     <>
@@ -231,22 +296,48 @@ function TableAdmin() {
         <h2>โต๊ะ & QR Code</h2>
         <button className="btn ghost" onClick={() => window.print()}>พิมพ์ QR ทั้งหมด</button>
       </div>
+      {requested.length > 0 && (
+        <div className="bill-alert no-print">
+          🧾 ขอเช็คบิล:{' '}
+          {requested.map((t) => (
+            <button key={t.id} className="btn small primary" onClick={() => setBillFor(t)}>{t.name}</button>
+          ))}
+        </div>
+      )}
       <form className="row gap no-print" onSubmit={(e) => { e.preventDefault(); call('/admin/tables', 'POST', { name }); setName(''); }}>
         <input required placeholder="ชื่อโต๊ะ เช่น โต๊ะ 6" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="btn primary">เพิ่มโต๊ะ</button>
       </form>
       <div className="qr-grid">
         {tables.map((t) => (
-          <div key={t.id} className={`qr-card ${t.active ? '' : 'dim'}`}>
+          <div key={t.id} className={`qr-card ${t.active ? '' : 'dim'} ${t.bill_requested_at ? 'wants-bill' : ''}`}>
             <h3>{t.name}</h3>
+            {(t.bill_requested_at || t.waiter_requested_at) && (
+              <div className="no-print req-badges">
+                {t.bill_requested_at && <span className="req-badge bill">🧾 ขอเช็คบิล · {timeAgo(t.bill_requested_at, now)}</span>}
+                {t.waiter_requested_at && (
+                  <span className="req-badge waiter">
+                    🔔 เรียกพนักงาน · {timeAgo(t.waiter_requested_at, now)}
+                    <button className="link" onClick={() => call(`/admin/tables/${t.id}/ack`, 'POST', { type: 'waiter' })}>รับทราบ</button>
+                  </span>
+                )}
+              </div>
+            )}
             {qrs[t.id] && <img src={qrs[t.id]} alt={`QR ${t.name}`} />}
             <div className="print-only small">สแกนเพื่อสั่งอาหาร</div>
             <a className="small mono no-print" href={`/t/${t.token}`} target="_blank" rel="noreferrer">/t/{t.token}</a>
             <div className="no-print small">
               บิลปัจจุบัน: {t.order_count} ออเดอร์ · <strong>{baht(t.bill_total)}</strong>
             </div>
+            <button
+              className={`btn block-sm no-print ${t.bill_requested_at ? 'primary' : 'ghost'}`}
+              disabled={!t.order_count && !t.bill_requested_at}
+              onClick={() => setBillFor(t)}
+            >
+              🧾 เช็คบิล
+            </button>
             <div className="row gap wrap center no-print">
-              <button className="btn ghost small" onClick={() => confirm(`เคลียร์บิล ${t.name}? (เริ่มบิลใหม่หลังลูกค้าชำระเงิน)`) && call(`/admin/tables/${t.id}/clear`)}>เคลียร์โต๊ะ</button>
+              <button className="btn ghost small" onClick={() => confirm(`เคลียร์โต๊ะ ${t.name} โดยไม่บันทึกยอดขาย? (ถ้าลูกค้าชำระเงินแล้ว ให้ใช้ปุ่ม "เช็คบิล")`) && call(`/admin/tables/${t.id}/clear`)}>เคลียร์โต๊ะ</button>
               <button className="btn ghost small" onClick={() => { const n = prompt('ชื่อโต๊ะ', t.name); if (n) call(`/admin/tables/${t.id}`, 'PUT', { name: n, active: t.active }); }}>เปลี่ยนชื่อ</button>
               <button className="btn ghost small" onClick={() => call(`/admin/tables/${t.id}`, 'PUT', { name: t.name, active: !t.active })}>{t.active ? 'ปิดโต๊ะ' : 'เปิดโต๊ะ'}</button>
               <button className="btn ghost small" onClick={() => confirm('สร้าง QR ใหม่? QR เดิมจะใช้ไม่ได้อีก') && call(`/admin/tables/${t.id}/regenerate`)}>สร้าง QR ใหม่</button>
@@ -255,6 +346,107 @@ function TableAdmin() {
           </div>
         ))}
       </div>
+      {billFor && <BillModal table={billFor} onClose={() => setBillFor(null)} onPaid={() => { setBillFor(null); reload(); }} />}
     </>
+  );
+}
+
+const dateTime = (iso) =>
+  new Date(iso).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+// Bill for one table: review, print, then mark paid (saves the sale and clears the table).
+function BillModal({ table, onClose, onPaid }) {
+  const [bill, setBill] = useState(null);
+  const [paying, setPaying] = useState(false);
+  const [paid, setPaid] = useState(null);
+  const [printedAt, setPrintedAt] = useState(new Date().toISOString());
+
+  useEffect(() => {
+    api(`/admin/tables/${table.id}/bill`, { staff: true }).then(setBill).catch((e) => { alert(e.message); onClose(); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [table.id]);
+
+  const print = () => {
+    setPrintedAt(new Date().toISOString());
+    document.body.classList.add('print-bill');
+    const done = () => { document.body.classList.remove('print-bill'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    setTimeout(() => window.print(), 50);
+  };
+
+  const pay = async () => {
+    if (!confirm(`ยืนยันรับชำระ ${baht(bill.total)} และเคลียร์ ${table.name}?`)) return;
+    setPaying(true);
+    try {
+      setPaid(await api(`/admin/tables/${table.id}/checkout`, { method: 'POST', body: {}, staff: true }));
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const shown = paid || bill;
+  return createPortal(
+    <div className="modal-backdrop bill-modal" onClick={paid ? onPaid : onClose}>
+      <div className="modal receipt-wrap" onClick={(e) => e.stopPropagation()}>
+        {!shown && <div className="spinner" />}
+        {shown && (
+          <>
+            <div className="receipt">
+              <div className="center">
+                <h2>บิลค่าอาหาร</h2>
+                <div className="receipt-table">{shown.table_name}</div>
+                {paid?.id && <div className="small">เลขที่บิล #{String(paid.id).padStart(5, '0')}</div>}
+                <div className="small muted">
+                  เปิดโต๊ะ {dateTime(shown.opened_at)} · {paid?.paid_at ? `ชำระ ${dateTime(paid.paid_at)}` : `พิมพ์ ${dateTime(printedAt)}`}
+                </div>
+              </div>
+              <table className="receipt-lines">
+                <tbody>
+                  {shown.items.map((l, i) => (
+                    <tr key={i}>
+                      <td className="nowrap">{l.qty}×</td>
+                      <td>
+                        {l.name}
+                        {l.options.length > 0 && <div className="small muted">{l.options.map((x) => x.choice).join(', ')}</div>}
+                      </td>
+                      <td className="num">{baht(l.line_total)}</td>
+                    </tr>
+                  ))}
+                  {shown.items.length === 0 && <tr><td colSpan={3} className="muted center">ไม่มีรายการ</td></tr>}
+                </tbody>
+              </table>
+              <div className="row between receipt-total"><span>รวมทั้งหมด</span><strong>{baht(shown.total)}</strong></div>
+              <div className="small muted center">{shown.order_count} ออเดอร์ · {shown.items.reduce((s, l) => s + l.qty, 0)} รายการ</div>
+              {paid && <div className="center paid-stamp">ชำระเงินแล้ว</div>}
+              <div className="center small print-only">ขอบคุณที่ใช้บริการ</div>
+            </div>
+
+            {!paid && shown.unserved > 0 && (
+              <p className="warn-box no-print">มี {shown.unserved} ออเดอร์ที่ยังไม่ได้เสิร์ฟ (ยังอยู่ในครัว) ตรวจสอบกับลูกค้าก่อนรับเงิน</p>
+            )}
+            <div className="row gap end wrap no-print">
+              {paid ? (
+                <>
+                  <button className="btn ghost" onClick={print}>พิมพ์ใบเสร็จ</button>
+                  <button className="btn primary" onClick={onPaid}>เสร็จสิ้น</button>
+                </>
+              ) : (
+                <>
+                  <button className="btn ghost" onClick={onClose}>ปิด</button>
+                  <button className="btn ghost" onClick={print} disabled={!bill.items.length}>พิมพ์บิล</button>
+                  <button className="btn primary" onClick={pay} disabled={paying}>
+                    {paying ? 'กำลังบันทึก...' : bill.items.length ? 'รับชำระแล้ว · เคลียร์โต๊ะ' : 'เคลียร์โต๊ะ'}
+                  </button>
+                </>
+              )}
+            </div>
+            {paid && <p className="small muted no-print center">บันทึกยอดขายแล้ว และเคลียร์ {shown.table_name} พร้อมรับลูกค้าใหม่</p>}
+          </>
+        )}
+      </div>
+    </div>,
+    document.body,
   );
 }
