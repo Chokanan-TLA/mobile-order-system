@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
-import { api, baht, timeAgo, beep } from '../api.js';
+import { api, baht, timeAgo, beep, printLater, METHOD_LABEL } from '../api.js';
 import { usePolling } from '../usePolling.js';
 import StaffGate from '../components/StaffGate.jsx';
 import MenuImage from '../components/MenuImage.jsx';
 import Reports from './Reports.jsx';
+import Settings from './Settings.jsx';
+import PromptPayQR from '../components/PromptPayQR.jsx';
+import { alertDialog, confirmDialog, promptDialog } from '../components/Dialog.jsx';
 
 export default function Admin() {
   return <StaffGate title="หลังร้าน (Admin)">{({ logout }) => <AdminPanel logout={logout} />}</StaffGate>;
@@ -36,7 +39,7 @@ function AdminPanel({ logout }) {
       <header className="admin-header no-print">
         <h1>หลังร้าน</h1>
         <nav className="tabs">
-          {[['menu', 'เมนู'], ['categories', 'หมวดหมู่'], ['tables', 'โต๊ะ & QR Code'], ['reports', 'ยอดขาย']].map(([k, label]) => (
+          {[['menu', 'เมนู'], ['categories', 'หมวดหมู่'], ['tables', 'โต๊ะ & QR Code'], ['reports', 'ยอดขาย'], ['settings', 'ตั้งค่า']].map(([k, label]) => (
             <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>
               {label}
               {k === 'tables' && billCount > 0 && <span className="alert-count" title="โต๊ะที่ขอเช็คบิล">{billCount}</span>}
@@ -53,6 +56,7 @@ function AdminPanel({ logout }) {
         {tab === 'categories' && <CategoryAdmin />}
         {tab === 'tables' && <TableAdmin tables={tables} reload={loadTables} />}
         {tab === 'reports' && <Reports />}
+        {tab === 'settings' && <Settings />}
       </main>
     </div>
   );
@@ -60,7 +64,7 @@ function AdminPanel({ logout }) {
 
 const useLoad = (path) => {
   const [data, setData] = useState(null);
-  const reload = () => api(path, { staff: true }).then(setData).catch((e) => alert(e.message));
+  const reload = () => api(path, { staff: true }).then(setData).catch((e) => alertDialog(e.message));
   useEffect(() => { reload(); }, [path]);
   return [data, reload];
 };
@@ -80,7 +84,7 @@ function MenuAdmin() {
     reload();
   };
   const remove = async (item) => {
-    if (!confirm(`ลบเมนู "${item.name}"?`)) return;
+    if (!(await confirmDialog(`ลบเมนู "${item.name}"?`, { danger: true, okText: 'ลบเมนู' }))) return;
     await api(`/admin/items/${item.id}`, { method: 'DELETE', staff: true });
     reload();
   };
@@ -135,7 +139,7 @@ function ItemEditor({ item, cats, onClose, onSaved }) {
       await api(f.id ? `/admin/items/${f.id}` : '/admin/items', { method: f.id ? 'PUT' : 'POST', body: f, staff: true });
       onSaved();
     } catch (err) {
-      alert(err.message);
+      alertDialog(err.message);
     } finally {
       setSaving(false);
     }
@@ -200,16 +204,16 @@ function CategoryAdmin() {
 
   const add = async (e) => {
     e.preventDefault();
-    await api('/admin/categories', { method: 'POST', body: { name, sort_order: cats.length + 1 }, staff: true }).catch((err) => alert(err.message));
+    await api('/admin/categories', { method: 'POST', body: { name, sort_order: cats.length + 1 }, staff: true }).catch((err) => alertDialog(err.message));
     setName('');
     reload();
   };
   const update = async (c, patch) => {
-    await api(`/admin/categories/${c.id}`, { method: 'PUT', body: { ...c, ...patch }, staff: true }).catch((err) => alert(err.message));
+    await api(`/admin/categories/${c.id}`, { method: 'PUT', body: { ...c, ...patch }, staff: true }).catch((err) => alertDialog(err.message));
     reload();
   };
   const remove = async (c) => {
-    if (!confirm(`ลบหมวดหมู่ "${c.name}"? (เมนูในหมวดจะไม่ถูกลบ)`)) return;
+    if (!(await confirmDialog(`ลบหมวดหมู่ "${c.name}"? เมนูในหมวดนี้จะไม่ถูกลบ`, { danger: true, okText: 'ลบหมวดหมู่' }))) return;
     await api(`/admin/categories/${c.id}`, { method: 'DELETE', staff: true });
     reload();
   };
@@ -285,7 +289,7 @@ function TableAdmin({ tables, reload }) {
   if (!tables) return <div className="spinner" />;
 
   const call = async (path, method = 'POST', body) => {
-    await api(path, { method, body, staff: true }).catch((e) => alert(e.message));
+    await api(path, { method, body, staff: true }).catch((e) => alertDialog(e.message));
     reload();
   };
   const requested = tables.filter((t) => t.bill_requested_at);
@@ -294,7 +298,7 @@ function TableAdmin({ tables, reload }) {
     <>
       <div className="row between no-print">
         <h2>โต๊ะ & QR Code</h2>
-        <button className="btn ghost" onClick={() => window.print()}>พิมพ์ QR ทั้งหมด</button>
+        <button className="btn ghost" onClick={() => printLater()}>พิมพ์ QR ทั้งหมด</button>
       </div>
       {requested.length > 0 && (
         <div className="bill-alert no-print">
@@ -337,11 +341,11 @@ function TableAdmin({ tables, reload }) {
               🧾 เช็คบิล
             </button>
             <div className="row gap wrap center no-print">
-              <button className="btn ghost small" onClick={() => confirm(`เคลียร์โต๊ะ ${t.name} โดยไม่บันทึกยอดขาย? (ถ้าลูกค้าชำระเงินแล้ว ให้ใช้ปุ่ม "เช็คบิล")`) && call(`/admin/tables/${t.id}/clear`)}>เคลียร์โต๊ะ</button>
-              <button className="btn ghost small" onClick={() => { const n = prompt('ชื่อโต๊ะ', t.name); if (n) call(`/admin/tables/${t.id}`, 'PUT', { name: n, active: t.active }); }}>เปลี่ยนชื่อ</button>
+              <button className="btn ghost small" onClick={async () => (await confirmDialog('รายการอาหารของโต๊ะนี้จะถูกล้างโดยไม่บันทึกเป็นยอดขาย ถ้าลูกค้าชำระเงินแล้ว ให้ใช้ปุ่ม "เช็คบิล" แทน', { title: `เคลียร์${t.name}?`, danger: true, okText: 'เคลียร์โต๊ะ' })) && call(`/admin/tables/${t.id}/clear`)}>เคลียร์โต๊ะ</button>
+              <button className="btn ghost small" onClick={async () => { const n = await promptDialog('ชื่อโต๊ะใหม่', { title: 'เปลี่ยนชื่อโต๊ะ', defaultValue: t.name, okText: 'บันทึก' }); if (n && n !== t.name) call(`/admin/tables/${t.id}`, 'PUT', { name: n, active: t.active }); }}>เปลี่ยนชื่อ</button>
               <button className="btn ghost small" onClick={() => call(`/admin/tables/${t.id}`, 'PUT', { name: t.name, active: !t.active })}>{t.active ? 'ปิดโต๊ะ' : 'เปิดโต๊ะ'}</button>
-              <button className="btn ghost small" onClick={() => confirm('สร้าง QR ใหม่? QR เดิมจะใช้ไม่ได้อีก') && call(`/admin/tables/${t.id}/regenerate`)}>สร้าง QR ใหม่</button>
-              <button className="btn ghost small danger" onClick={() => confirm(`ลบ ${t.name}?`) && call(`/admin/tables/${t.id}`, 'DELETE')}>ลบ</button>
+              <button className="btn ghost small" onClick={async () => (await confirmDialog('QR เดิมของโต๊ะนี้จะสแกนไม่ได้อีก ต้องพิมพ์ QR ใหม่ไปวางที่โต๊ะ', { title: `สร้าง QR ใหม่ให้${t.name}?`, okText: 'สร้าง QR ใหม่' })) && call(`/admin/tables/${t.id}/regenerate`)}>สร้าง QR ใหม่</button>
+              <button className="btn ghost small danger" onClick={async () => (await confirmDialog('QR ของโต๊ะนี้จะใช้ไม่ได้อีก (โต๊ะที่เคยมีออเดอร์จะลบไม่ได้ เพื่อไม่ให้ยอดขายหาย ให้ใช้ "ปิดโต๊ะ" แทน)', { title: `ลบ${t.name}?`, danger: true, okText: 'ลบโต๊ะ' })) && call(`/admin/tables/${t.id}`, 'DELETE')}>ลบ</button>
             </div>
           </div>
         ))}
@@ -362,25 +366,30 @@ function BillModal({ table, onClose, onPaid }) {
   const [printedAt, setPrintedAt] = useState(new Date().toISOString());
 
   useEffect(() => {
-    api(`/admin/tables/${table.id}/bill`, { staff: true }).then(setBill).catch((e) => { alert(e.message); onClose(); });
+    api(`/admin/tables/${table.id}/bill`, { staff: true })
+      .then(setBill)
+      .catch((e) => { alertDialog(e.message); onClose(); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [table.id]);
 
   const print = () => {
     setPrintedAt(new Date().toISOString());
-    document.body.classList.add('print-bill');
-    const done = () => { document.body.classList.remove('print-bill'); window.removeEventListener('afterprint', done); };
-    window.addEventListener('afterprint', done);
-    setTimeout(() => window.print(), 50);
+    printLater('print-bill');
   };
 
-  const pay = async () => {
-    if (!confirm(`ยืนยันรับชำระ ${baht(bill.total)} และเคลียร์ ${table.name}?`)) return;
+  const pay = async (method) => {
+    const ok = await confirmDialog(
+      bill.items.length
+        ? `รับชำระ ${baht(bill.total)} ด้วย${METHOD_LABEL[method]} แล้วเคลียร์${table.name} เพื่อรับลูกค้าใหม่`
+        : `${table.name}ไม่มีรายการอาหาร จะเคลียร์โต๊ะและปิดคำขอทั้งหมด`,
+      { title: bill.items.length ? 'ยืนยันรับชำระเงิน' : 'เคลียร์โต๊ะ?', okText: bill.items.length ? 'ยืนยันรับชำระ' : 'เคลียร์โต๊ะ' },
+    );
+    if (!ok) return;
     setPaying(true);
     try {
-      setPaid(await api(`/admin/tables/${table.id}/checkout`, { method: 'POST', body: {}, staff: true }));
+      setPaid(await api(`/admin/tables/${table.id}/checkout`, { method: 'POST', body: { method }, staff: true }));
     } catch (e) {
-      alert(e.message);
+      alertDialog(e.message);
     } finally {
       setPaying(false);
     }
@@ -395,7 +404,8 @@ function BillModal({ table, onClose, onPaid }) {
           <>
             <div className="receipt">
               <div className="center">
-                <h2>บิลค่าอาหาร</h2>
+                {shown.shop_name && <div className="receipt-shop">{shown.shop_name}</div>}
+                <h2>{paid ? 'ใบเสร็จรับเงิน' : 'บิลค่าอาหาร'}</h2>
                 <div className="receipt-table">{shown.table_name}</div>
                 {paid?.id && <div className="small">เลขที่บิล #{String(paid.id).padStart(5, '0')}</div>}
                 <div className="small muted">
@@ -419,30 +429,45 @@ function BillModal({ table, onClose, onPaid }) {
               </table>
               <div className="row between receipt-total"><span>รวมทั้งหมด</span><strong>{baht(shown.total)}</strong></div>
               <div className="small muted center">{shown.order_count} ออเดอร์ · {shown.items.reduce((s, l) => s + l.qty, 0)} รายการ</div>
-              {paid && <div className="center paid-stamp">ชำระเงินแล้ว</div>}
+              {paid ? (
+                paid.id && <div className="center paid-stamp">ชำระเงินแล้ว · {METHOD_LABEL[paid.payment_method]}</div>
+              ) : (
+                <PromptPayQR payment={bill.payment} />
+              )}
               <div className="center small print-only">ขอบคุณที่ใช้บริการ</div>
             </div>
 
             {!paid && shown.unserved > 0 && (
               <p className="warn-box no-print">มี {shown.unserved} ออเดอร์ที่ยังไม่ได้เสิร์ฟ (ยังอยู่ในครัว) ตรวจสอบกับลูกค้าก่อนรับเงิน</p>
             )}
+            {!paid && !bill.payment && bill.items.length > 0 && (
+              <p className="small muted no-print center">ต้องการให้มี QR พร้อมเพย์ในบิล ตั้งค่าได้ที่แท็บ "ตั้งค่า"</p>
+            )}
             <div className="row gap end wrap no-print">
               {paid ? (
                 <>
-                  <button className="btn ghost" onClick={print}>พิมพ์ใบเสร็จ</button>
+                  {paid.id && <button className="btn ghost" onClick={print}>พิมพ์ใบเสร็จ</button>}
                   <button className="btn primary" onClick={onPaid}>เสร็จสิ้น</button>
                 </>
               ) : (
                 <>
                   <button className="btn ghost" onClick={onClose}>ปิด</button>
-                  <button className="btn ghost" onClick={print} disabled={!bill.items.length}>พิมพ์บิล</button>
-                  <button className="btn primary" onClick={pay} disabled={paying}>
-                    {paying ? 'กำลังบันทึก...' : bill.items.length ? 'รับชำระแล้ว · เคลียร์โต๊ะ' : 'เคลียร์โต๊ะ'}
-                  </button>
+                  {bill.items.length > 0 && <button className="btn ghost" onClick={print}>พิมพ์บิล</button>}
+                  {bill.items.length > 0 ? (
+                    <>
+                      <button className="btn primary" disabled={paying} onClick={() => pay('cash')}>💵 รับเงินสด</button>
+                      <button className="btn primary" disabled={paying} onClick={() => pay('promptpay')}>📱 รับโอน/พร้อมเพย์</button>
+                    </>
+                  ) : (
+                    <button className="btn primary" disabled={paying} onClick={() => pay('cash')}>เคลียร์โต๊ะ</button>
+                  )}
                 </>
               )}
             </div>
-            {paid && <p className="small muted no-print center">บันทึกยอดขายแล้ว และเคลียร์ {shown.table_name} พร้อมรับลูกค้าใหม่</p>}
+            {!paid && bill.payment && (
+              <p className="small muted no-print">ระบบยังตรวจการโอนเงินเองไม่ได้ ตรวจยอดเงินเข้าในแอปธนาคารก่อน แล้วกด "รับโอน/พร้อมเพย์" เพื่อบันทึกยอดขาย</p>
+            )}
+            {paid && <p className="small muted no-print center">{paid.id ? 'บันทึกยอดขายแล้ว และ' : ''}เคลียร์ {shown.table_name} พร้อมรับลูกค้าใหม่</p>}
           </>
         )}
       </div>

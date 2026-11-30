@@ -2,9 +2,13 @@ import express from 'express';
 import { query } from './db.js';
 import { newToken } from './schema.js';
 import { priceLine, httpError, ORDER_STATUSES } from './pricing.js';
+import { promptpayPayload, promptpayIdError, parseThaiQr, withAmount, sanitizeId } from '../shared/promptpay.js';
 
 const app = express();
-app.use(express.json({ limit: '200kb' }));
+// Only the settings page sends large bodies (the shop's QR picture).
+const jsonSmall = express.json({ limit: '200kb' });
+const jsonLarge = express.json({ limit: '3mb' });
+app.use((req, res, next) => (req.path === '/api/admin/settings' ? jsonLarge : jsonSmall)(req, res, next));
 
 const api = express.Router();
 
@@ -32,6 +36,44 @@ async function tableByToken(token) {
 }
 
 const id = (req) => Number(req.params.id);
+
+// ---------- shop settings & PromptPay ----------
+const PAYMENT_DEFAULTS = { enabled: false, mode: 'image', promptpay_id: '', account_name: '', qr_payload: '', has_image: false };
+
+async function loadSettings() {
+  const { rows } = await query(`SELECT key, value, updated_at FROM settings WHERE key IN ('shop', 'payment')`);
+  const by = Object.fromEntries(rows.map((r) => [r.key, r]));
+  return {
+    shop_name: by.shop?.value?.name ?? '',
+    payment: { ...PAYMENT_DEFAULTS, ...by.payment?.value },
+    version: by.payment ? new Date(by.payment.updated_at).getTime() : 0,
+  };
+}
+
+const saveSetting = (key, value) =>
+  query(
+    `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [key, JSON.stringify(value)],
+  );
+
+const qrImageUrl = (s) => (s.payment.has_image ? `/api/payment/qr-image?v=${s.version}` : null);
+
+// How the customer can pay this bill, or null when PromptPay is not set up.
+function paymentFor(total, s) {
+  const p = s.payment;
+  if (!p.enabled || !(total > 0)) return null;
+  const base = { amount: total, account_name: p.account_name };
+  if (p.mode === 'id' && p.promptpay_id) return { ...base, type: 'qr', payload: promptpayPayload(p.promptpay_id, total) };
+  if (p.mode === 'image' && p.qr_payload) return { ...base, type: 'qr', payload: withAmount(p.qr_payload, total) };
+  if (p.mode === 'image' && p.has_image) return { ...base, type: 'image', image_url: qrImageUrl(s) };
+  return null;
+}
+
+async function billWithPayment(bill) {
+  const s = await loadSettings();
+  return { ...bill, shop_name: s.shop_name, payment: paymentFor(bill.total, s) };
+}
 
 // The current (unpaid) bill of a table: every non-cancelled order since the
 // table was last cleared, with identical lines merged for the receipt.
@@ -96,7 +138,17 @@ api.get('/tables/:token/orders', async (req, res) => {
 api.get('/tables/:token/bill', async (req, res) => {
   const t = await tableByToken(req.params.token);
   const { table_id, opened_at, unserved, ...bill } = await currentBill(t);
-  res.json(bill);
+  res.json(await billWithPayment(bill));
+});
+
+// The shop's uploaded PromptPay QR picture (shown on bills when it cannot be
+// turned into a QR with the amount).
+api.get('/payment/qr-image', async (req, res) => {
+  const { rows } = await query(`SELECT value FROM settings WHERE key = 'payment_qr_image'`);
+  const m = /^data:(image\/[a-z+.-]+);base64,(.+)$/.exec(rows[0]?.value?.data_url ?? '');
+  if (!m) throw httpError(404, 'ไม่พบรูป QR');
+  res.set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache');
+  res.type(m[1]).send(Buffer.from(m[2], 'base64'));
 });
 
 api.post('/orders', async (req, res) => {
@@ -334,25 +386,29 @@ admin.post('/tables/:id/ack', async (req, res) => {
 });
 
 admin.get('/tables/:id/bill', async (req, res) => {
-  res.json(await currentBill(await tableById(id(req))));
+  res.json(await billWithPayment(await currentBill(await tableById(id(req)))));
 });
+
+const PAYMENT_METHODS = ['cash', 'promptpay'];
 
 // Customer has paid: save the bill, close the table's requests and start a new bill.
 admin.post('/tables/:id/checkout', async (req, res) => {
   const t = await tableById(id(req));
+  const method = PAYMENT_METHODS.includes(req.body?.method) ? req.body.method : 'cash';
   const bill = await currentBill(t);
   let saved = null;
   if (bill.order_count > 0) {
     const { rows } = await query(
-      `INSERT INTO bills (table_id, table_name, order_count, total, items, opened_at)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, paid_at`,
-      [t.id, t.name, bill.order_count, bill.total, JSON.stringify(bill.items), t.session_started_at],
+      `INSERT INTO bills (table_id, table_name, order_count, total, items, opened_at, payment_method)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, paid_at`,
+      [t.id, t.name, bill.order_count, bill.total, JSON.stringify(bill.items), t.session_started_at, method],
     );
     saved = rows[0];
   }
   await query('UPDATE tables SET session_started_at = now() WHERE id = $1', [t.id]);
   await closeRequests(t.id);
-  res.json({ ...bill, id: saved?.id ?? null, paid_at: saved?.paid_at ?? null });
+  const { shop_name } = await loadSettings();
+  res.json({ ...bill, shop_name, id: saved?.id ?? null, paid_at: saved?.paid_at ?? null, payment_method: method });
 });
 
 // ---------- staff: sales reports ----------
@@ -392,6 +448,13 @@ admin.get('/reports/sales', async (req, res) => {
      GROUP BY oi.name ORDER BY revenue DESC, qty DESC LIMIT 10`,
     params,
   );
+  const paidLocal = `(b.paid_at AT TIME ZONE '${TZ}')`;
+  const payments = await query(
+    `SELECT b.payment_method AS method, COUNT(*)::int AS bills, COALESCE(SUM(b.total),0)::int AS total
+     FROM bills b WHERE true ${from ? `AND ${paidLocal} >= $1::timestamp AND ${paidLocal} < $2::timestamp` : ''}
+     GROUP BY 1 ORDER BY 1`,
+    params,
+  );
   const totals = buckets.rows.reduce((s, b) => ({ orders: s.orders + b.orders, revenue: s.revenue + b.revenue }), { orders: 0, revenue: 0 });
 
   const now = `(now() AT TIME ZONE '${TZ}')`;
@@ -402,7 +465,7 @@ admin.get('/reports/sales', async (req, res) => {
        COALESCE(SUM(total) FILTER (WHERE date_trunc('year', ${local}) = date_trunc('year', ${now})),0)::int AS this_year
      FROM orders o WHERE o.status <> 'cancelled'`,
   );
-  res.json({ group, year, month, buckets: buckets.rows, top: top.rows, totals, quick });
+  res.json({ group, year, month, buckets: buckets.rows, top: top.rows, totals, quick, payments: payments.rows });
 });
 // Invalidate the old QR code, e.g. if a photo of it was shared.
 admin.post('/tables/:id/regenerate', async (req, res) => {
@@ -411,8 +474,59 @@ admin.post('/tables/:id/regenerate', async (req, res) => {
   res.json(rows[0]);
 });
 admin.delete('/tables/:id', async (req, res) => {
+  // Orders belong to their table; deleting it would also delete past sales.
+  const used = await query('SELECT 1 FROM orders WHERE table_id = $1 LIMIT 1', [id(req)]);
+  if (used.rows.length) throw httpError(409, 'โต๊ะนี้มีประวัติออเดอร์ ลบไม่ได้เพื่อไม่ให้ยอดขายหาย กด "ปิดโต๊ะ" แทน');
   await query('DELETE FROM tables WHERE id=$1', [id(req)]);
   res.json({ ok: true });
+});
+
+// ---------- staff: shop settings ----------
+async function settingsResponse() {
+  const s = await loadSettings();
+  return { shop_name: s.shop_name, payment: { ...s.payment, image_url: qrImageUrl(s) } };
+}
+
+admin.get('/settings', async (_req, res) => {
+  res.json(await settingsResponse());
+});
+
+// payment.qr_image: a data: URL to replace the picture, null to remove it,
+// or left out to keep the current one.
+admin.put('/settings', async (req, res) => {
+  const body = req.body ?? {};
+  const p = body.payment ?? {};
+  const current = await loadSettings();
+  const payment = {
+    enabled: !!p.enabled,
+    mode: p.mode === 'id' ? 'id' : 'image',
+    promptpay_id: sanitizeId(p.promptpay_id),
+    account_name: String(p.account_name ?? '').trim().slice(0, 80),
+    qr_payload: String(p.qr_payload ?? '').trim(),
+    has_image: current.payment.has_image,
+  };
+  if (payment.promptpay_id && promptpayIdError(payment.promptpay_id)) throw httpError(400, promptpayIdError(payment.promptpay_id));
+  if (payment.qr_payload && !parseThaiQr(payment.qr_payload)) throw httpError(400, 'ข้อมูลใน QR นี้ไม่ใช่ QR พร้อมเพย์ / Thai QR Payment');
+
+  const image = p.qr_image;
+  if (typeof image === 'string') {
+    if (!/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(image)) throw httpError(400, 'ไฟล์รูปไม่ถูกต้อง');
+    if (image.length > 2_000_000) throw httpError(400, 'รูปใหญ่เกินไป');
+    payment.has_image = true;
+  } else if (image === null) {
+    payment.has_image = false;
+  }
+
+  if (payment.enabled && payment.mode === 'id' && !payment.promptpay_id) throw httpError(400, 'กรุณาใส่เบอร์หรือเลขพร้อมเพย์');
+  if (payment.enabled && payment.mode === 'image' && !payment.qr_payload && !payment.has_image) {
+    throw httpError(400, 'กรุณาอัปโหลดรูป QR พร้อมเพย์ของร้าน');
+  }
+
+  if (typeof image === 'string') await saveSetting('payment_qr_image', { data_url: image });
+  else if (image === null) await query(`DELETE FROM settings WHERE key = 'payment_qr_image'`);
+  await saveSetting('shop', { name: String(body.shop_name ?? '').trim().slice(0, 80) });
+  await saveSetting('payment', payment);
+  res.json(await settingsResponse());
 });
 
 api.use('/admin', admin);

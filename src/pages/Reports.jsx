@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, baht } from '../api.js';
+import { api, baht, printLater, METHOD_LABEL } from '../api.js';
 
 const MODES = [
   ['day', 'รายวัน'],
@@ -75,7 +75,7 @@ export default function Reports() {
         <h2>สรุปยอดขาย</h2>
         <div className="row gap">
           <button className="btn ghost small" disabled={!data} onClick={downloadCsv}>ดาวน์โหลด CSV</button>
-          <button className="btn ghost small" disabled={!data} onClick={() => window.print()}>พิมพ์รายงาน</button>
+          <button className="btn ghost small" disabled={!data} onClick={() => printLater()}>พิมพ์รายงาน</button>
         </div>
       </div>
 
@@ -118,6 +118,17 @@ export default function Reports() {
                 <span className="muted">· เฉลี่ย {baht(data.totals.orders ? Math.round(data.totals.revenue / data.totals.orders) : 0)}/ออเดอร์</span>
               </div>
             </div>
+            {data.payments.length > 0 && (
+              <div className="row gap wrap small pay-split">
+                <span className="muted">รับชำระแล้ว (เช็คบิล):</span>
+                {data.payments.map((p) => (
+                  <span key={p.method} className="pay-chip">
+                    {p.method === 'promptpay' ? '📱' : '💵'} {METHOD_LABEL[p.method] ?? p.method} <strong>{baht(p.total)}</strong>
+                    <span className="muted"> · {p.bills} บิล</span>
+                  </span>
+                ))}
+              </div>
+            )}
             {rows.length === 0 ? (
               <p className="muted center">ยังไม่มียอดขาย</p>
             ) : (

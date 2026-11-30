@@ -3,6 +3,8 @@ import { useParams } from 'react-router-dom';
 import { api, baht, STATUS_LABEL, clock } from '../api.js';
 import { usePolling } from '../usePolling.js';
 import MenuImage from '../components/MenuImage.jsx';
+import PromptPayQR from '../components/PromptPayQR.jsx';
+import { alertDialog } from '../components/Dialog.jsx';
 
 const lineUnit = (item, choices) =>
   item.price +
@@ -91,7 +93,7 @@ export default function Order() {
       setView('orders');
       setToast('ส่งออเดอร์เข้าครัวแล้ว');
     } catch (e) {
-      alert(e.message);
+      alertDialog(e.message);
       api('/menu').then(setMenu).catch(() => {});
     } finally {
       setSending(false);
@@ -107,14 +109,14 @@ export default function Order() {
       if (type === 'bill') setBillSent(true);
       else setToast('เรียกพนักงานแล้ว กรุณารอสักครู่');
     } catch (e) {
-      alert(e.message);
+      alertDialog(e.message);
     }
   };
   // Show the bill so the customer can check it before asking for it.
   const openBill = async () => {
     setBill(null);
     setView('bill');
-    try { setBill(await api(`/tables/${token}/bill`)); } catch (e) { alert(e.message); setView('menu'); }
+    try { setBill(await api(`/tables/${token}/bill`)); } catch (e) { alertDialog(e.message); setView('menu'); }
   };
 
   const scrollTo = (catId) => {
@@ -259,6 +261,18 @@ export default function Order() {
                   ))}
                 </ul>
                 <div className="row between total"><span>รวมทั้งหมด</span><strong className="brand">{baht(bill.total)}</strong></div>
+                {pending('bill') && bill.payment && (
+                  <>
+                    <PromptPayQR payment={bill.payment} fileName={`promptpay-${table.name}-${bill.total}.png`} />
+                    <p className="small muted center">
+                      สแกนจากมือถือเครื่องนี้: กด "บันทึกรูป QR" แล้วเปิดแอปธนาคาร → สแกน → เลือกรูปจากอัลบั้ม
+                      <br />โอนแล้วกรุณาแจ้งพนักงาน หรือแสดงสลิป
+                    </p>
+                  </>
+                )}
+                {!pending('bill') && bill.payment && (
+                  <p className="small muted">ชำระได้ทั้งเงินสด และสแกนจ่ายพร้อมเพย์ (QR จะแสดงหลังกดเรียกเช็คบิล)</p>
+                )}
                 {pending('bill') ? (
                   <button className="btn ghost block" onClick={() => setView('menu')}>กลับไปที่เมนู</button>
                 ) : (
@@ -275,7 +289,7 @@ export default function Order() {
           <div className="modal popup" onClick={(e) => e.stopPropagation()}>
             <div className="popup-icon">🧾</div>
             <h2>เรียกเช็คบิลแล้ว</h2>
-            <p className="muted">พนักงานจะติดต่อคุณในอีกสักครู่</p>
+            <p className="muted">พนักงานจะติดต่อคุณในอีกสักครู่{bill?.payment ? ' หรือสแกน QR พร้อมเพย์ในบิลเพื่อชำระได้เลย' : ''}</p>
             <button className="btn primary block" onClick={() => setBillSent(false)}>ตกลง</button>
           </div>
         </div>

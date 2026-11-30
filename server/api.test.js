@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 process.env.PGLITE_DIR = 'memory';
 process.env.ADMIN_PIN = 'test-pin';
 const { default: app } = await import('./app.js');
+const { promptpayPayload } = await import('../shared/promptpay.js');
 
 let server;
 let base;
@@ -145,4 +146,74 @@ test('sales report sums orders by day, month and year', async () => {
   assert.equal(year.buckets.length, 1);
   assert.equal(year.quick.this_year, year.totals.revenue);
   assert.equal((await fetch(`${base}/admin/reports/sales`)).status, 401);
+});
+
+test('PromptPay settings put a QR with the bill amount on the bill', async () => {
+  // Not set up yet: no payment on the bill
+  const tables = await (await fetch(`${base}/admin/tables`, { headers: staff })).json();
+  const t = tables[4];
+  const menu = await (await fetch(`${base}/menu`)).json();
+  const water = menu.items.find((i) => i.name === 'น้ำเปล่า');
+  await fetch(`${base}/admin/items/${water.id}/available`, { method: 'PATCH', headers: staff, body: JSON.stringify({ available: true }) });
+  const r = await fetch(`${base}/orders`, {
+    method: 'POST', headers: json,
+    body: JSON.stringify({ tableToken: t.token, items: [{ menuItemId: water.id, qty: 3 }] }),
+  });
+  assert.equal(r.status, 201);
+  assert.equal((await (await fetch(`${base}/tables/${t.token}/bill`)).json()).payment, null);
+
+  const put = (payment, extra = {}) => fetch(`${base}/admin/settings`, {
+    method: 'PUT', headers: staff, body: JSON.stringify({ shop_name: 'ร้านทดสอบ', payment, ...extra }),
+  });
+  assert.equal((await put({ enabled: true, mode: 'id', promptpay_id: '12345' })).status, 400);
+  assert.equal((await put({ enabled: true, mode: 'image' })).status, 400); // nothing uploaded
+  assert.equal((await put({ enabled: true, mode: 'image', qr_payload: 'not a qr' })).status, 400);
+
+  // PromptPay number -> QR with the exact amount (3 x 15 = 45)
+  assert.equal((await put({ enabled: true, mode: 'id', promptpay_id: '081-234-5678', account_name: 'ร้านทดสอบ' })).status, 200);
+  let bill = await (await fetch(`${base}/tables/${t.token}/bill`)).json();
+  assert.equal(bill.shop_name, 'ร้านทดสอบ');
+  assert.equal(bill.payment.type, 'qr');
+  assert.equal(bill.payment.amount, 45);
+  assert.equal(bill.payment.payload, promptpayPayload('0812345678', 45));
+
+  // Uploaded picture whose QR could not be read -> the picture itself
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const saved = await (await put({ enabled: true, mode: 'image', qr_image: png, account_name: 'ร้านทดสอบ' })).json();
+  assert.ok(saved.payment.image_url);
+  bill = await (await fetch(`${base}/admin/tables/${t.id}/bill`, { headers: staff })).json();
+  assert.equal(bill.payment.type, 'image');
+  const img = await fetch(`${base}${bill.payment.image_url.replace('/api', '')}`);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+
+  // Uploaded picture that was read as a PromptPay QR -> amount filled in
+  await put({ enabled: true, mode: 'image', qr_payload: promptpayPayload('0899999999') });
+  bill = await (await fetch(`${base}/tables/${t.token}/bill`)).json();
+  assert.equal(bill.payment.payload, promptpayPayload('0899999999', 45));
+  const settings = await (await fetch(`${base}/admin/settings`, { headers: staff })).json();
+  assert.ok(settings.payment.image_url, 'picture kept when not sent again');
+
+  // Paid by PromptPay -> counted under promptpay in the sales report
+  const paid = await (await fetch(`${base}/admin/tables/${t.id}/checkout`, {
+    method: 'POST', headers: staff, body: JSON.stringify({ method: 'promptpay' }),
+  })).json();
+  assert.equal(paid.payment_method, 'promptpay');
+  const report = await (await fetch(`${base}/admin/reports/sales?group=year`, { headers: staff })).json();
+  const pp = report.payments.find((p) => p.method === 'promptpay');
+  assert.equal(pp.total, 45);
+  assert.equal(pp.bills, 1);
+  assert.ok(report.payments.find((p) => p.method === 'cash'));
+
+  // Turning it off removes the QR again
+  await put({ enabled: false, mode: 'image', qr_image: null });
+  const off = await (await fetch(`${base}/admin/settings`, { headers: staff })).json();
+  assert.equal(off.payment.image_url, null);
+});
+
+test('a table with orders cannot be deleted (keeps sales history)', async () => {
+  const tables = await (await fetch(`${base}/admin/tables`, { headers: staff })).json();
+  assert.equal((await fetch(`${base}/admin/tables/${tables[0].id}`, { method: 'DELETE', headers: staff })).status, 409);
+  const fresh = await (await fetch(`${base}/admin/tables`, { method: 'POST', headers: staff, body: JSON.stringify({ name: 'โต๊ะชั่วคราว' }) })).json();
+  assert.equal((await fetch(`${base}/admin/tables/${fresh.id}`, { method: 'DELETE', headers: staff })).status, 200);
 });

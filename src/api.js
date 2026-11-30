@@ -54,3 +54,17 @@ export function beep() {
     });
   } catch { /* audio not allowed yet */ }
 }
+
+export const METHOD_LABEL = { cash: 'เงินสด', promptpay: 'พร้อมเพย์ / โอน' };
+
+// Opens the print dialog after the click has painted, so the button does not
+// look frozen while the browser's print window is open.
+export function printLater(bodyClass) {
+  if (bodyClass) document.body.classList.add(bodyClass);
+  const done = () => {
+    if (bodyClass) document.body.classList.remove(bodyClass);
+    window.removeEventListener('afterprint', done);
+  };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => window.print(), 50);
+}

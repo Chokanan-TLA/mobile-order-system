@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, baht, timeAgo, clock, STATUS_LABEL, beep } from '../api.js';
 import { usePolling } from '../usePolling.js';
 import StaffGate from '../components/StaffGate.jsx';
+import { alertDialog, confirmDialog } from '../components/Dialog.jsx';
 
 const COLUMNS = [
   { status: 'new', title: 'ออเดอร์ใหม่', next: 'preparing', action: 'เริ่มทำ' },
@@ -54,7 +55,7 @@ function Board({ logout }) {
     try {
       await api(`/orders/${order.id}/status`, { method: 'PATCH', body: { status }, staff: true });
     } catch (e) {
-      alert(e.message);
+      alertDialog(e.message);
     }
   };
 
@@ -63,7 +64,7 @@ function Board({ logout }) {
     try {
       await api(`/staff/requests/${r.id}`, { method: 'PATCH', body: {}, staff: true });
     } catch (e) {
-      alert(e.message);
+      alertDialog(e.message);
     }
   };
 
@@ -116,7 +117,7 @@ function Board({ logout }) {
                       <span className="muted small">{baht(o.total)}</span>
                       <div className="row gap">
                         {col.status === 'new' && (
-                          <button className="btn ghost danger" onClick={() => confirm(`ยกเลิกออเดอร์ #${o.id}?`) && move(o, 'cancelled')}>ยกเลิก</button>
+                          <button className="btn ghost danger" onClick={async () => (await confirmDialog(`ยกเลิกออเดอร์ #${o.id} ของ${o.table_name}?`, { danger: true, okText: 'ยกเลิกออเดอร์', cancelText: 'ไม่ยกเลิก' })) && move(o, 'cancelled')}>ยกเลิก</button>
                         )}
                         <button className="btn primary" onClick={() => move(o, col.next)}>{col.action}</button>
                       </div>

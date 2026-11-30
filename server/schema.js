@@ -69,6 +69,14 @@ export const SCHEMA_SQL = [
     paid_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
   `CREATE INDEX IF NOT EXISTS bills_paid_idx ON bills(paid_at)`,
+  // 'cash' | 'promptpay'
+  `ALTER TABLE bills ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'cash'`,
+  // Shop settings, one JSON value per key: 'shop', 'payment', 'payment_qr_image'
+  `CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
 ];
 
 export function newToken() {
