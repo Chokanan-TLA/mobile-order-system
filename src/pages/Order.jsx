@@ -26,6 +26,7 @@ export default function Order() {
   });
   const [view, setView] = useState('menu'); // menu | cart | orders
   const [orders, setOrders] = useState([]);
+  const [requests, setRequests] = useState([]);
   const [sending, setSending] = useState(false);
   const [toast, setToast] = useState('');
   const sectionRefs = useRef({});
@@ -40,7 +41,9 @@ export default function Order() {
 
   usePolling(async () => {
     if (!table) return;
-    setOrders(await api(`/tables/${token}/orders`));
+    const [o, r] = await Promise.all([api(`/tables/${token}/orders`), api(`/tables/${token}/requests`)]);
+    setOrders(o);
+    setRequests(r);
   }, 4000, [table, token]);
 
   useEffect(() => {
@@ -90,6 +93,19 @@ export default function Order() {
     }
   };
 
+  const pending = (type) => requests.some((r) => r.type === type);
+  const callStaff = async (type) => {
+    if (pending(type)) return;
+    if (type === 'bill' && !confirm('ขอเช็คบิลตอนนี้เลยไหม?')) return;
+    try {
+      const r = await api(`/tables/${token}/requests`, { method: 'POST', body: { type } });
+      setRequests((rs) => (rs.some((x) => x.id === r.id) ? rs : [...rs, r]));
+      setToast(type === 'bill' ? 'แจ้งขอเช็คบิลแล้ว พนักงานกำลังมา' : 'เรียกพนักงานแล้ว กรุณารอสักครู่');
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+
   const scrollTo = (catId) => {
     setActiveCat(catId);
     sectionRefs.current[catId]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -111,6 +127,15 @@ export default function Order() {
           {view === 'orders' ? 'ดูเมนู' : `ออเดอร์ของฉัน${activeOrders ? ` (${activeOrders})` : ''}`}
         </button>
       </header>
+
+      <div className="service-strip">
+        <button className={pending('waiter') ? 'waiting' : ''} onClick={() => callStaff('waiter')}>
+          🔔 {pending('waiter') ? 'เรียกแล้ว รอสักครู่' : 'เรียกพนักงาน'}
+        </button>
+        <button className={pending('bill') ? 'waiting' : ''} onClick={() => callStaff('bill')}>
+          🧾 {pending('bill') ? 'แจ้งเช็คบิลแล้ว' : 'ขอเช็คบิล'}
+        </button>
+      </div>
 
       {view !== 'orders' && (
         <>

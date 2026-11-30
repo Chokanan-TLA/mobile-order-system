@@ -31,18 +31,28 @@ export default function Kitchen() {
 
 function Board({ logout }) {
   const [orders, setOrders] = useState([]);
+  const [requests, setRequests] = useState([]);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   const [sound, setSound] = useState(true);
   const seen = useRef(null);
+  const seenReq = useRef(null);
 
   usePolling(async () => {
     try {
-      const list = await api('/kitchen/orders', { staff: true });
+      const [list, reqs] = await Promise.all([
+        api('/kitchen/orders', { staff: true }),
+        api('/staff/requests', { staff: true }),
+      ]);
       const ids = new Set(list.map((o) => o.id));
-      if (seen.current && sound && list.some((o) => o.status === 'new' && !seen.current.has(o.id))) beep();
+      const reqIds = new Set(reqs.map((r) => r.id));
+      const newOrder = seen.current && list.some((o) => o.status === 'new' && !seen.current.has(o.id));
+      const newReq = seenReq.current && reqs.some((r) => !seenReq.current.has(r.id));
+      if (sound && (newOrder || newReq)) beep();
       seen.current = ids;
+      seenReq.current = reqIds;
       setOrders(list);
+      setRequests(reqs);
       setError('');
     } catch (e) {
       setError(e.status === 401 ? 'PIN หมดอายุ กรุณาเข้าสู่ระบบใหม่' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กำลังลองใหม่...');
@@ -64,6 +74,15 @@ function Board({ logout }) {
     }
   };
 
+  const ackRequest = async (r) => {
+    setRequests((rs) => rs.filter((x) => x.id !== r.id));
+    try {
+      await api(`/staff/requests/${r.id}`, { method: 'PATCH', body: {}, staff: true });
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+
   return (
     <div className="kds">
       <header className="kds-header">
@@ -74,6 +93,17 @@ function Board({ logout }) {
           <button className="btn ghost light" onClick={logout}>ออกจากระบบ</button>
         </div>
       </header>
+      {requests.length > 0 && (
+        <div className="kds-requests">
+          {requests.map((r) => (
+            <div key={r.id} className={`req req-${r.type}`}>
+              <span>{r.type === 'bill' ? '🧾' : '🔔'} <strong>{r.table_name}</strong> {r.type === 'bill' ? 'ขอเช็คบิล' : 'เรียกพนักงาน'}</span>
+              <span className="small">{timeAgo(r.created_at, now)}</span>
+              <button className="btn primary small" onClick={() => ackRequest(r)}>รับทราบ</button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="kds-cols">
         {COLUMNS.map((col) => {
           const list = orders.filter((o) => o.status === col.status);

@@ -47,6 +47,16 @@ export const SCHEMA_SQL = [
     note TEXT NOT NULL DEFAULT '',
     line_total INTEGER NOT NULL
   )`,
+  // Customer calls from the table: type 'waiter' | 'bill', status 'open' | 'done'
+  `CREATE TABLE IF NOT EXISTS service_requests (
+    id SERIAL PRIMARY KEY,
+    table_id INTEGER NOT NULL REFERENCES tables(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    handled_at TIMESTAMPTZ
+  )`,
+  `CREATE INDEX IF NOT EXISTS service_requests_open_idx ON service_requests(status, created_at)`,
 ];
 
 export function newToken() {

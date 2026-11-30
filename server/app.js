@@ -93,7 +93,54 @@ api.post('/orders', async (req, res) => {
   res.status(201).json(full.rows[0]);
 });
 
+// Call a waiter or ask for the bill. A second tap while one is still open
+// returns the existing request instead of creating duplicates.
+const REQUEST_TYPES = ['waiter', 'bill'];
+
+api.get('/tables/:token/requests', async (req, res) => {
+  const t = await tableByToken(req.params.token);
+  const { rows } = await query(
+    `SELECT id, type, status, created_at FROM service_requests WHERE table_id = $1 AND status = 'open' ORDER BY id`,
+    [t.id],
+  );
+  res.json(rows);
+});
+
+api.post('/tables/:token/requests', async (req, res) => {
+  const t = await tableByToken(req.params.token);
+  const type = String(req.body?.type ?? '');
+  if (!REQUEST_TYPES.includes(type)) throw httpError(400, 'ประเภทคำขอไม่ถูกต้อง');
+  const open = await query(
+    `SELECT id, type, status, created_at FROM service_requests WHERE table_id = $1 AND type = $2 AND status = 'open'`,
+    [t.id, type],
+  );
+  if (open.rows[0]) return res.json(open.rows[0]);
+  const { rows } = await query(
+    'INSERT INTO service_requests (table_id, type) VALUES ($1,$2) RETURNING id, type, status, created_at',
+    [t.id, type],
+  );
+  res.status(201).json(rows[0]);
+});
+
 // ---------- staff: kitchen ----------
+api.get('/staff/requests', requireStaff, async (_req, res) => {
+  const { rows } = await query(
+    `SELECT r.id, r.type, r.status, r.created_at, t.name AS table_name
+     FROM service_requests r JOIN tables t ON t.id = r.table_id
+     WHERE r.status = 'open' ORDER BY r.id`,
+  );
+  res.json(rows);
+});
+
+api.patch('/staff/requests/:id', requireStaff, async (req, res) => {
+  const { rows } = await query(
+    `UPDATE service_requests SET status = 'done', handled_at = now() WHERE id = $1 RETURNING id, type, status`,
+    [id(req)],
+  );
+  if (!rows[0]) throw httpError(404, 'ไม่พบคำขอ');
+  res.json(rows[0]);
+});
+
 api.post('/staff/login', requireStaff, (_req, res) => res.json({ ok: true }));
 
 api.get('/kitchen/orders', requireStaff, async (req, res) => {

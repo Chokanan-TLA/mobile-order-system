@@ -59,6 +59,28 @@ test('customer can order and kitchen sees it, prices computed on server', async 
   assert.equal(after.length, 0);
 });
 
+test('table can call a waiter / ask for the bill, staff can acknowledge', async () => {
+  const tables = await (await fetch(`${base}/admin/tables`, { headers: staff })).json();
+  const token = tables[2].token;
+  const call = (type) => fetch(`${base}/tables/${token}/requests`, { method: 'POST', headers: json, body: JSON.stringify({ type }) });
+
+  assert.equal((await call('nope')).status, 400);
+  const first = await call('bill');
+  assert.equal(first.status, 201);
+  const again = await call('bill'); // no duplicate while open
+  assert.equal(again.status, 200);
+  assert.equal((await again.json()).id, (await first.json()).id);
+
+  const open = await (await fetch(`${base}/staff/requests`, { headers: staff })).json();
+  const mine = open.find((r) => r.table_name === tables[2].name && r.type === 'bill');
+  assert.ok(mine);
+  assert.equal((await fetch(`${base}/staff/requests`)).status, 401);
+
+  await fetch(`${base}/staff/requests/${mine.id}`, { method: 'PATCH', headers: staff, body: '{}' });
+  const left = await (await fetch(`${base}/tables/${token}/requests`)).json();
+  assert.equal(left.length, 0);
+});
+
 test('staff endpoints need the PIN', async () => {
   assert.equal((await fetch(`${base}/kitchen/orders`)).status, 401);
   assert.equal((await fetch(`${base}/admin/tables`, { headers: { 'x-admin-pin': 'nope' } })).status, 401);

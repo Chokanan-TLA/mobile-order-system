@@ -105,6 +105,9 @@ a { color: var(--brand); }
 .cart-line { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .total { font-size: 1.1rem; padding: 4px 0; }
 
+.service-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 16px 0; }
+.service-strip button { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 9px; cursor: pointer; font-weight: 600; font-size: .9rem; }
+.service-strip button.waiting { background: #dcfce7; border-color: #86efac; color: var(--ok); cursor: default; }
 .orders-view { padding: 16px; display: grid; gap: 12px; }
 .order-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
 .order-card li { padding: 3px 0; gap: 8px; }
@@ -124,6 +127,9 @@ a { color: var(--brand); }
 .kds-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; background: #0c0a09; flex-wrap: wrap; gap: 8px; }
 .kds-header h1 { margin: 0; font-size: 1.2rem; }
 .kds-header .error { background: #7f1d1d; color: #fff; padding: 4px 10px; border-radius: 8px; }
+.kds-requests { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 14px 0; }
+.req { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; font-size: 1.05rem; border: 2px solid #ffffff55; }
+.req-waiter { background: #1e3a8a; } .req-bill { background: #14532d; }
 .kds-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 14px; align-items: start; }
 @media (max-width: 900px) { .kds-cols { grid-template-columns: 1fr; } }
 .kds-col { background: #292524; border-radius: var(--radius); padding: 12px; min-height: 60vh; display: grid; gap: 10px; align-content: start; }
