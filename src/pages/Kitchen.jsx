@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, baht, timeAgo, clock, STATUS_LABEL } from '../api.js';
+import { api, baht, timeAgo, clock, STATUS_LABEL, beep } from '../api.js';
 import { usePolling } from '../usePolling.js';
 import StaffGate from '../components/StaffGate.jsx';
+import { alertDialog, confirmDialog } from '../components/Dialog.jsx';
 
 const COLUMNS = [
   { status: 'new', title: 'ออเดอร์ใหม่', next: 'preparing', action: 'เริ่มทำ' },
@@ -9,40 +10,34 @@ const COLUMNS = [
   { status: 'ready', title: 'พร้อมเสิร์ฟ', next: 'served', action: 'เสิร์ฟแล้ว' },
 ];
 
-function beep() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    [0, 0.25].forEach((t) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.frequency.value = 880;
-      g.gain.setValueAtTime(0.25, ctx.currentTime + t);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.2);
-      o.connect(g).connect(ctx.destination);
-      o.start(ctx.currentTime + t);
-      o.stop(ctx.currentTime + t + 0.2);
-    });
-  } catch { /* audio not allowed yet */ }
-}
-
 export default function Kitchen() {
   return <StaffGate title="หน้าจอครัว (KDS)">{({ logout }) => <Board logout={logout} />}</StaffGate>;
 }
 
 function Board({ logout }) {
   const [orders, setOrders] = useState([]);
+  const [requests, setRequests] = useState([]);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   const [sound, setSound] = useState(true);
   const seen = useRef(null);
+  const seenReq = useRef(null);
 
   usePolling(async () => {
     try {
-      const list = await api('/kitchen/orders', { staff: true });
+      const [list, reqs] = await Promise.all([
+        api('/kitchen/orders', { staff: true }),
+        api('/staff/requests', { staff: true }),
+      ]);
       const ids = new Set(list.map((o) => o.id));
-      if (seen.current && sound && list.some((o) => o.status === 'new' && !seen.current.has(o.id))) beep();
+      const reqIds = new Set(reqs.map((r) => r.id));
+      const newOrder = seen.current && list.some((o) => o.status === 'new' && !seen.current.has(o.id));
+      const newReq = seenReq.current && reqs.some((r) => !seenReq.current.has(r.id));
+      if (sound && (newOrder || newReq)) beep();
       seen.current = ids;
+      seenReq.current = reqIds;
       setOrders(list);
+      setRequests(reqs);
       setError('');
     } catch (e) {
       setError(e.status === 401 ? 'PIN หมดอายุ กรุณาเข้าสู่ระบบใหม่' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กำลังลองใหม่...');
@@ -60,7 +55,16 @@ function Board({ logout }) {
     try {
       await api(`/orders/${order.id}/status`, { method: 'PATCH', body: { status }, staff: true });
     } catch (e) {
-      alert(e.message);
+      alertDialog(e.message);
+    }
+  };
+
+  const ackRequest = async (r) => {
+    setRequests((rs) => rs.filter((x) => x.id !== r.id));
+    try {
+      await api(`/staff/requests/${r.id}`, { method: 'PATCH', body: {}, staff: true });
+    } catch (e) {
+      alertDialog(e.message);
     }
   };
 
@@ -74,6 +78,17 @@ function Board({ logout }) {
           <button className="btn ghost light" onClick={logout}>ออกจากระบบ</button>
         </div>
       </header>
+      {requests.length > 0 && (
+        <div className="kds-requests">
+          {requests.map((r) => (
+            <div key={r.id} className={`req req-${r.type}`}>
+              <span>{r.type === 'bill' ? '🧾' : '🔔'} <strong>{r.table_name}</strong> {r.type === 'bill' ? 'ขอเช็คบิล' : 'เรียกพนักงาน'}</span>
+              <span className="small">{timeAgo(r.created_at, now)}</span>
+              <button className="btn primary small" onClick={() => ackRequest(r)}>รับทราบ</button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="kds-cols">
         {COLUMNS.map((col) => {
           const list = orders.filter((o) => o.status === col.status);
@@ -102,7 +117,7 @@ function Board({ logout }) {
                       <span className="muted small">{baht(o.total)}</span>
                       <div className="row gap">
                         {col.status === 'new' && (
-                          <button className="btn ghost danger" onClick={() => confirm(`ยกเลิกออเดอร์ #${o.id}?`) && move(o, 'cancelled')}>ยกเลิก</button>
+                          <button className="btn ghost danger" onClick={async () => (await confirmDialog(`ยกเลิกออเดอร์ #${o.id} ของ${o.table_name}?`, { danger: true, okText: 'ยกเลิกออเดอร์', cancelText: 'ไม่ยกเลิก' })) && move(o, 'cancelled')}>ยกเลิก</button>
                         )}
                         <button className="btn primary" onClick={() => move(o, col.next)}>{col.action}</button>
                       </div>
