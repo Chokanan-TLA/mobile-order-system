@@ -95,7 +95,7 @@ function MenuAdmin() {
         <h2>เมนูทั้งหมด ({menu.items.length})</h2>
         <button className="btn primary" onClick={() => setEditing({ name: '', price: 0, description: '', image_url: '', category_id: cats[0]?.id ?? '', available: true, options: [], sort_order: menu.items.length })}>+ เพิ่มเมนู</button>
       </div>
-      <table className="grid">
+      <table className="grid desktop-only">
         <thead><tr><th>เมนู</th><th>หมวดหมู่</th><th>ราคา</th><th>ตัวเลือก</th><th>สถานะ</th><th /></tr></thead>
         <tbody>
           {menu.items.map((i) => (
@@ -120,6 +120,33 @@ function MenuAdmin() {
           ))}
         </tbody>
       </table>
+      <div className="menu-cards mobile-only">
+        {menu.items.map((i) => (
+          <article key={i.id} className={`menu-card ${i.available ? '' : 'sold-out'}`}>
+            <div className="menu-card-top">
+              <MenuImage className="menu-card-img" src={i.image_url} name={i.name} />
+              <div className="menu-card-body">
+                <div className="menu-card-title">
+                  <strong>{i.name}</strong>
+                  <span className="menu-card-price">{baht(i.price)}</span>
+                </div>
+                {i.description && <div className="muted small clamp">{i.description}</div>}
+                <div className="chips">
+                  <span className="chip cat">{catName(i.category_id)}</span>
+                  {i.options.map((g, gi) => <span key={gi} className="chip">{g.name}</span>)}
+                </div>
+              </div>
+            </div>
+            <div className="menu-card-actions">
+              <button className={`pill ${i.available ? 'on' : 'off'}`} onClick={() => toggle(i)}>{i.available ? '● ขายอยู่' : '● หมด'}</button>
+              <div className="row gap">
+                <button className="btn ghost small" onClick={() => setEditing(structuredClone(i))}>แก้ไข</button>
+                <button className="btn ghost small danger" onClick={() => remove(i)}>ลบ</button>
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
       {editing && <ItemEditor item={editing} cats={cats} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
     </>
   );
