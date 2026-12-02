@@ -47,6 +47,36 @@ export const SCHEMA_SQL = [
     note TEXT NOT NULL DEFAULT '',
     line_total INTEGER NOT NULL
   )`,
+  // Customer calls from the table: type 'waiter' | 'bill', status 'open' | 'done'
+  `CREATE TABLE IF NOT EXISTS service_requests (
+    id SERIAL PRIMARY KEY,
+    table_id INTEGER NOT NULL REFERENCES tables(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    handled_at TIMESTAMPTZ
+  )`,
+  `CREATE INDEX IF NOT EXISTS service_requests_open_idx ON service_requests(status, created_at)`,
+  // A closed (paid) bill. items: [{ name, qty, unit_price, options, line_total }]
+  `CREATE TABLE IF NOT EXISTS bills (
+    id SERIAL PRIMARY KEY,
+    table_id INTEGER REFERENCES tables(id) ON DELETE SET NULL,
+    table_name TEXT NOT NULL,
+    order_count INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    items JSONB NOT NULL DEFAULT '[]'::jsonb,
+    opened_at TIMESTAMPTZ NOT NULL,
+    paid_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS bills_paid_idx ON bills(paid_at)`,
+  // 'cash' | 'promptpay'
+  `ALTER TABLE bills ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'cash'`,
+  // Shop settings, one JSON value per key: 'shop', 'payment', 'payment_qr_image'
+  `CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
 ];
 
 export function newToken() {

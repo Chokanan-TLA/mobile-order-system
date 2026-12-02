@@ -5,6 +5,7 @@ import Home from './pages/Home.jsx';
 import Order from './pages/Order.jsx';
 import Kitchen from './pages/Kitchen.jsx';
 import Admin from './pages/Admin.jsx';
+import { DialogHost } from './components/Dialog.jsx';
 import './styles.css';
 
 createRoot(document.getElementById('root')).render(
@@ -17,5 +18,6 @@ createRoot(document.getElementById('root')).render(
         <Route path="*" element={<Home />} />
       </Routes>
     </BrowserRouter>
+    <DialogHost />
   </React.StrictMode>,
 );

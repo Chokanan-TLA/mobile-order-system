@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, baht, STATUS_LABEL, clock } from '../api.js';
 import { usePolling } from '../usePolling.js';
+import MenuImage from '../components/MenuImage.jsx';
+import PromptPayQR from '../components/PromptPayQR.jsx';
+import { alertDialog } from '../components/Dialog.jsx';
 
 const lineUnit = (item, choices) =>
   item.price +
@@ -24,8 +27,11 @@ export default function Order() {
   const [cart, setCart] = useState(() => {
     try { return JSON.parse(localStorage.getItem(cartKey)) || []; } catch { return []; }
   });
-  const [view, setView] = useState('menu'); // menu | cart | orders
+  const [view, setView] = useState('menu'); // menu | cart | orders | bill
+  const [bill, setBill] = useState(null);
+  const [billSent, setBillSent] = useState(false); // "bill requested" popup
   const [orders, setOrders] = useState([]);
+  const [requests, setRequests] = useState([]);
   const [sending, setSending] = useState(false);
   const [toast, setToast] = useState('');
   const sectionRefs = useRef({});
@@ -40,7 +46,11 @@ export default function Order() {
 
   usePolling(async () => {
     if (!table) return;
-    setOrders(await api(`/tables/${token}/orders`));
+    const [o, r] = await Promise.all([api(`/tables/${token}/orders`), api(`/tables/${token}/requests`)]);
+    setOrders(o);
+    setRequests(r);
+    // Keep an open bill current (new orders, or staff closed the bill).
+    if (view === 'bill') setBill(await api(`/tables/${token}/bill`));
   }, 4000, [table, token]);
 
   useEffect(() => {
@@ -83,11 +93,30 @@ export default function Order() {
       setView('orders');
       setToast('ส่งออเดอร์เข้าครัวแล้ว');
     } catch (e) {
-      alert(e.message);
+      alertDialog(e.message);
       api('/menu').then(setMenu).catch(() => {});
     } finally {
       setSending(false);
     }
+  };
+
+  const pending = (type) => requests.some((r) => r.type === type);
+  const callStaff = async (type) => {
+    if (pending(type)) return;
+    try {
+      const r = await api(`/tables/${token}/requests`, { method: 'POST', body: { type } });
+      setRequests((rs) => (rs.some((x) => x.id === r.id) ? rs : [...rs, r]));
+      if (type === 'bill') setBillSent(true);
+      else setToast('เรียกพนักงานแล้ว กรุณารอสักครู่');
+    } catch (e) {
+      alertDialog(e.message);
+    }
+  };
+  // Show the bill so the customer can check it before asking for it.
+  const openBill = async () => {
+    setBill(null);
+    setView('bill');
+    try { setBill(await api(`/tables/${token}/bill`)); } catch (e) { alertDialog(e.message); setView('menu'); }
   };
 
   const scrollTo = (catId) => {
@@ -112,6 +141,15 @@ export default function Order() {
         </button>
       </header>
 
+      <div className="service-strip">
+        <button className={pending('waiter') ? 'waiting' : ''} onClick={() => callStaff('waiter')}>
+          🔔 {pending('waiter') ? 'เรียกแล้ว รอสักครู่' : 'เรียกพนักงาน'}
+        </button>
+        <button className={pending('bill') ? 'waiting' : ''} onClick={openBill}>
+          🧾 {pending('bill') ? 'แจ้งเช็คบิลแล้ว' : 'ขอเช็คบิล'}
+        </button>
+      </div>
+
       {view !== 'orders' && (
         <>
           <nav className="cat-tabs">
@@ -125,7 +163,7 @@ export default function Order() {
                 <h2>{c.name}</h2>
                 {c.items.map((item) => (
                   <button key={item.id} className={`menu-card ${item.available ? '' : 'soldout'}`} disabled={!item.available} onClick={() => setPicking(item)}>
-                    {item.image_url ? <img src={item.image_url} alt="" loading="lazy" /> : <div className="img-ph">{item.name.slice(0, 1)}</div>}
+                    <MenuImage src={item.image_url} name={item.name} />
                     <div className="menu-info">
                       <div className="menu-name">{item.name}</div>
                       {item.description && <div className="muted small clamp">{item.description}</div>}
@@ -198,6 +236,65 @@ export default function Order() {
         </div>
       )}
 
+      {view === 'bill' && (
+        <div className="sheet-backdrop" onClick={() => setView('menu')}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="row between"><h2>บิลค่าอาหาร · {table.name}</h2><button className="btn ghost" onClick={() => setView('menu')}>ปิด</button></div>
+            {!bill && <div className="spinner" />}
+            {bill && (
+              <>
+                {pending('bill') && (
+                  <div className="bill-banner">🧾 เรียกเช็คบิลแล้ว กรุณารอพนักงานสักครู่ หรือติดต่อเคาน์เตอร์</div>
+                )}
+                <div className="muted small">รายการอาหารที่สั่ง ({bill.items.reduce((s, l) => s + l.qty, 0)}) · กรุณาตรวจสอบรายการก่อนเรียกเช็คบิล</div>
+                {bill.items.length === 0 && <p className="muted center">ยังไม่มีรายการอาหาร</p>}
+                <ul className="plain bill-lines">
+                  {bill.items.map((l, i) => (
+                    <li key={i}>
+                      <span className="qty">{l.qty}×</span>
+                      <span className="grow">
+                        {l.name}
+                        {l.options.length > 0 && <div className="muted small">{l.options.map((x) => x.choice).join(', ')}</div>}
+                      </span>
+                      <span>{baht(l.line_total)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="row between total"><span>รวมทั้งหมด</span><strong className="brand">{baht(bill.total)}</strong></div>
+                {pending('bill') && bill.payment && (
+                  <>
+                    <PromptPayQR payment={bill.payment} fileName={`promptpay-${table.name}-${bill.total}.png`} />
+                    <p className="small muted center">
+                      สแกนจากมือถือเครื่องนี้: กด "บันทึกรูป QR" แล้วเปิดแอปธนาคาร → สแกน → เลือกรูปจากอัลบั้ม
+                      <br />โอนแล้วกรุณาแจ้งพนักงาน หรือแสดงสลิป
+                    </p>
+                  </>
+                )}
+                {!pending('bill') && bill.payment && (
+                  <p className="small muted">ชำระได้ทั้งเงินสด และสแกนจ่ายพร้อมเพย์ (QR จะแสดงหลังกดเรียกเช็คบิล)</p>
+                )}
+                {pending('bill') ? (
+                  <button className="btn ghost block" onClick={() => setView('menu')}>กลับไปที่เมนู</button>
+                ) : (
+                  <button className="btn primary block" disabled={!bill.items.length} onClick={() => callStaff('bill')}>ยืนยันเรียกเช็คบิล</button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {billSent && (
+        <div className="modal-backdrop" onClick={() => setBillSent(false)}>
+          <div className="modal popup" onClick={(e) => e.stopPropagation()}>
+            <div className="popup-icon">🧾</div>
+            <h2>เรียกเช็คบิลแล้ว</h2>
+            <p className="muted">พนักงานจะติดต่อคุณในอีกสักครู่{bill?.payment ? ' หรือสแกน QR พร้อมเพย์ในบิลเพื่อชำระได้เลย' : ''}</p>
+            <button className="btn primary block" onClick={() => setBillSent(false)}>ตกลง</button>
+          </div>
+        </div>
+      )}
+
       {picking && <ItemPicker item={picking} onClose={() => setPicking(null)} onAdd={addToCart} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
@@ -237,7 +334,7 @@ function ItemPicker({ item, onClose, onAdd }) {
   return (
     <div className="sheet-backdrop" onClick={onClose}>
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
-        {item.image_url && <img className="sheet-img" src={item.image_url} alt="" />}
+        <MenuImage className="sheet-img" src={item.image_url} placeholder={false} />
         <div className="row between"><h2>{item.name}</h2><strong>{baht(item.price)}</strong></div>
         {item.description && <p className="muted">{item.description}</p>}
         {groups.map((g, gi) => (
