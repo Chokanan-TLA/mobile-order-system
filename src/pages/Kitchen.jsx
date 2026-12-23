@@ -59,6 +59,14 @@ function Board({ logout }) {
     }
   };
 
+  const cancel = async (o) => {
+    const message = o.paid
+      ? `ลูกค้าจ่ายค่าออเดอร์นี้แล้ว (${baht(o.total)}) ถ้ายกเลิก ต้องคืนเงินให้ลูกค้าเอง ยอดขายในบิลจะไม่เปลี่ยน`
+      : `ออเดอร์นี้ (${baht(o.total)}) จะหายจากจอครัวและไม่ถูกคิดเงิน`;
+    const ok = await confirmDialog(message, { title: `ยกเลิกออเดอร์ #${o.id} ของ${o.table_name}?`, danger: true, okText: 'ยกเลิกออเดอร์', cancelText: 'ไม่ยกเลิก' });
+    if (ok) move(o, 'cancelled');
+  };
+
   const ackRequest = async (r) => {
     setRequests((rs) => rs.filter((x) => x.id !== r.id));
     try {
@@ -100,7 +108,7 @@ function Board({ logout }) {
                 return (
                   <article key={o.id} className={`ticket ${mins > 15 && col.status !== 'ready' ? 'late' : ''}`}>
                     <div className="row between">
-                      <strong className="ticket-table">{o.table_name}</strong>
+                      <strong className="ticket-table">{o.table_name}{o.paid && <span className="paid-tag">จ่ายแล้ว</span>}</strong>
                       <span className="muted small">#{o.id} · {clock(o.created_at)} · {timeAgo(o.created_at, now)}</span>
                     </div>
                     <ul className="plain ticket-items">
@@ -117,7 +125,7 @@ function Board({ logout }) {
                       <span className="muted small">{baht(o.total)}</span>
                       <div className="row gap">
                         {col.status === 'new' && (
-                          <button className="btn ghost danger" onClick={async () => (await confirmDialog(`ยกเลิกออเดอร์ #${o.id} ของ${o.table_name}?`, { danger: true, okText: 'ยกเลิกออเดอร์', cancelText: 'ไม่ยกเลิก' })) && move(o, 'cancelled')}>ยกเลิก</button>
+                          <button className="btn ghost danger" onClick={() => cancel(o)}>ยกเลิก</button>
                         )}
                         <button className="btn primary" onClick={() => move(o, col.next)}>{col.action}</button>
                       </div>

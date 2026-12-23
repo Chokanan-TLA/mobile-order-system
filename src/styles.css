@@ -141,6 +141,7 @@ a { color: var(--brand); }
 .c-preparing .ticket { border-left-color: #f59e0b; } .c-ready .ticket { border-left-color: #22c55e; }
 .ticket.late { box-shadow: 0 0 0 3px #ef4444; }
 .ticket-table { font-size: 1.2rem; }
+.paid-tag { margin-left: 8px; font-size: .75rem; font-weight: 700; vertical-align: middle; background: #dcfce7; color: var(--ok); border-radius: 6px; padding: 2px 8px; }
 .ticket-items li { padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 1.05rem; }
 .ticket-items .qty { font-weight: 800; color: var(--brand); }
 .opts { color: var(--muted); font-size: .9rem; padding-left: 26px; }
@@ -160,19 +161,45 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--card); bo
 .grid th { background: #fafaf9; font-size: .85rem; color: var(--muted); }
 .pill { border: 0; border-radius: 999px; padding: 4px 12px; font-weight: 600; cursor: pointer; font-size: .85rem; }
 .pill.on { background: #dcfce7; color: var(--ok); } .pill.off { background: #fee2e2; color: var(--danger); }
-.modal-backdrop { align-items: center; padding: 16px; }
-.modal { background: var(--card); border-radius: var(--radius); padding: 20px; width: min(760px, 100%); max-height: 92dvh; overflow-y: auto; display: grid; gap: 12px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .span2 { grid-column: span 2; }
-.opt-editor { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; background: #fafaf9; }
-.choice-row { padding-left: 16px; }
-.modal-actions { position: sticky; bottom: -20px; background: var(--card); padding: 10px 0; }
+.opt-editor { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; background: #fafaf9; }
+.opt-rules { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.opt-rules .btn { margin-left: auto; }
+.opt-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; }
+.opt-editor > .btn { justify-self: start; }
 .qr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
 .qr-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 8px; justify-items: center; text-align: center; }
 .qr-card img { width: 180px; height: 180px; }
-@media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } .span2 { grid-column: auto; } .grid { font-size: .85rem; } }
+@media (max-width: 767px) { .form-grid { grid-template-columns: minmax(0, 1fr); } .span2 { grid-column: auto; } .grid { font-size: .85rem; } }
 
 /* ---------- shared bits ---------- */
+.icon { flex-shrink: 0; display: block; }
+.icon-btn { border: 0; background: transparent; color: var(--muted); border-radius: 10px; width: 44px; height: 44px; display: inline-grid; place-items: center; cursor: pointer; font-size: 1.2rem; flex-shrink: 0; }
+.icon-btn:hover { background: #f5f5f4; color: var(--text); }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: .95rem; }
+.check input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--brand); flex-shrink: 0; }
+
+/* windows over the page (Modal.jsx) */
+.modal-open { overflow: hidden; }
+.modal-backdrop { align-items: center; padding: 16px; }
+.modal { background: var(--card); border-radius: var(--radius); width: min(760px, 100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; outline: 0; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 8px 20px; border-bottom: 1px solid var(--line); }
+.modal-head h2 { margin: 0; }
+/* minmax(0, 1fr): the column may get narrower than its content asks for, so a
+   wide row wraps instead of pushing the whole window sideways. */
+.modal-body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; padding: 16px 20px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.modal-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
+@media (max-width: 767px) {
+  .modal-body { padding: 14px 16px; }
+  .modal-head { padding-left: 16px; }
+  .modal-foot { padding: 10px 16px; }
+  .modal-foot .btn { flex: 1; min-height: 48px; }
+  /* long forms use the whole phone screen */
+  .modal-backdrop:has(> .modal-full) { padding: 0; }
+  .modal-full { width: 100%; height: 100%; border-radius: 0; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  .modal-full .modal-body { flex: 1; }
+}
 .brand { color: var(--brand); }
 .ok { color: var(--ok); }
 .num { text-align: right !important; white-space: nowrap; }
@@ -185,7 +212,9 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--card); bo
 .bill-banner { background: #dcfce7; color: var(--ok); border-radius: 10px; padding: 10px 12px; font-weight: 600; }
 .bill-lines li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .bill-lines .qty { color: var(--brand); font-weight: 700; min-width: 30px; }
-.popup { width: min(340px, 100%); text-align: center; justify-items: center; padding: 28px 22px; }
+.popup { width: min(340px, 100%); }
+.popup .modal-body { text-align: center; padding: 20px; }
+.popup p { margin: 0; }
 .popup-icon { font-size: 3.5rem; line-height: 1; }
 
 /* admin: tables */
@@ -210,9 +239,11 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--card); bo
 
 /* admin: reports */
 .reports { display: grid; gap: 14px; }
-.stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
 .stat-num { font-size: 1.5rem; font-weight: 800; color: var(--brand); }
+.stat.unpaid { background: #fffbeb; border-color: #fcd34d; }
+.stat.unpaid .stat-num { color: var(--warn); }
 .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
 .seg button { border: 0; background: transparent; padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; color: var(--muted); }
 .seg button.active { background: var(--brand); color: #fff; }
@@ -229,13 +260,9 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--card); bo
 @media (max-width: 760px) { .report-grid, .stat-row { grid-template-columns: 1fr; } }
 
 /* in-page dialogs (replace the browser's confirm/alert/prompt) */
-.dialog-backdrop { z-index: 50; }
-.dialog { width: min(400px, 100%); gap: 14px; padding: 22px; animation: pop .15s ease-out; box-shadow: 0 20px 50px #0003; }
+.dialog { width: min(420px, 100%); animation: pop .15s ease-out; box-shadow: 0 20px 50px #0003; }
 @keyframes pop { from { transform: scale(.96); opacity: 0; } }
-.dialog h2 { margin: 0; }
-.dialog-msg { margin: 0; color: var(--muted); white-space: pre-line; line-height: 1.5; }
-.dialog h2 + .dialog-msg { margin-top: -6px; }
-.dialog-icon { font-size: 2.6rem; line-height: 1; text-align: center; }
+.dialog-msg { margin: 0; white-space: pre-line; line-height: 1.55; }
 .btn.danger-solid { background: var(--danger); color: #fff; }
 
 /* PromptPay QR on bills */
@@ -275,9 +302,10 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--card); bo
   /* bill printing: only the receipt, sized for 80mm slip printers */
   body.print-bill #root { display: none; }
   body.print-bill .modal-backdrop { position: static; background: none; padding: 0; display: block; }
-  body.print-bill .modal { box-shadow: none; max-height: none; overflow: visible; width: 72mm; padding: 0; margin: 0 auto; }
+  body.print-bill .modal { display: block; box-shadow: none; max-height: none; overflow: visible; width: 72mm; margin: 0 auto; }
+  body.print-bill .modal-body { display: block; overflow: visible; padding: 0; }
   body.print-bill .receipt { font-size: 11pt; }
-  body.print-bill .bill-modal { page: receipt; padding-top: 4mm; }
+  body.print-bill .modal-backdrop { page: receipt; padding-top: 4mm; }
   body.print-bill .pp { border: 0; padding: 4px 0 0; border-top: 1px dashed #999; border-radius: 0; }
   body.print-bill .pp-qr { width: 42mm; height: 42mm; }
   .reports .report-card, .reports table { break-inside: avoid; }

@@ -1,5 +1,6 @@
-// Prices are stored as whole Thai baht (INTEGER).
-export const SCHEMA_SQL = [
+// The tables as first released. Every statement is safe to run again, so this
+// also works on databases created before the migrations list below existed.
+const BASE = [
   `CREATE TABLE IF NOT EXISTS categories (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
@@ -78,6 +79,51 @@ export const SCHEMA_SQL = [
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
 ];
+
+// Changes to the database, each applied once and in order. Preview deployments
+// and the live site share one database, so a change must also keep the version
+// that is live right now working: add columns and tables, never rename or drop.
+export const MIGRATIONS = [
+  { id: '001-base', sql: BASE },
+  {
+    // The bill an order was paid on. NULL = not paid yet.
+    id: '002-order-bill',
+    sql: [
+      `ALTER TABLE orders ADD COLUMN IF NOT EXISTS bill_id INTEGER REFERENCES bills(id) ON DELETE SET NULL`,
+      `CREATE INDEX IF NOT EXISTS orders_bill_idx ON orders(bill_id)`,
+    ],
+  },
+];
+
+const appliedMigrations = async (db) => new Set((await db.query('SELECT id FROM schema_migrations')).rows.map((r) => r.id));
+
+export async function migrate(client) {
+  // Usually everything is applied already and this one query is all it takes.
+  const applied = await appliedMigrations(client).catch(() => new Set());
+  if (MIGRATIONS.every((m) => applied.has(m.id))) return;
+
+  await client.tx(async (db) => {
+    // Several servers can start at the same moment; only one may migrate.
+    await db.query('SELECT pg_advisory_xact_lock(727274)');
+    await db.query('CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+    const done = await appliedMigrations(db);
+    for (const m of MIGRATIONS.filter((x) => !done.has(x.id))) {
+      for (const stmt of m.sql) await db.query(stmt);
+      await db.query('INSERT INTO schema_migrations (id) VALUES ($1)', [m.id]);
+      console.log(`Database migration applied: ${m.id}`);
+    }
+  });
+}
+
+// Versions before 002-order-bill saved a bill without marking its orders. They
+// may still run next to this one (see above), so this repairs their bills at
+// every start: an order placed while the bill was open belongs to that bill.
+export const linkOldBills = (db) =>
+  db.query(`
+    UPDATE orders o SET bill_id = b.id FROM bills b
+    WHERE o.bill_id IS NULL AND o.status <> 'cancelled' AND o.table_id = b.table_id
+      AND o.created_at >= b.opened_at AND o.created_at <= b.paid_at
+      AND NOT EXISTS (SELECT 1 FROM orders linked WHERE linked.bill_id = b.id)`);
 
 export function newToken() {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';

@@ -4,6 +4,7 @@ import { api, baht, STATUS_LABEL, clock } from '../api.js';
 import { usePolling } from '../usePolling.js';
 import MenuImage from '../components/MenuImage.jsx';
 import PromptPayQR from '../components/PromptPayQR.jsx';
+import Modal from '../components/Modal.jsx';
 import { alertDialog } from '../components/Dialog.jsx';
 
 const lineUnit = (item, choices) =>
@@ -285,14 +286,15 @@ export default function Order() {
       )}
 
       {billSent && (
-        <div className="modal-backdrop" onClick={() => setBillSent(false)}>
-          <div className="modal popup" onClick={(e) => e.stopPropagation()}>
-            <div className="popup-icon">🧾</div>
-            <h2>เรียกเช็คบิลแล้ว</h2>
-            <p className="muted">พนักงานจะติดต่อคุณในอีกสักครู่{bill?.payment ? ' หรือสแกน QR พร้อมเพย์ในบิลเพื่อชำระได้เลย' : ''}</p>
-            <button className="btn primary block" onClick={() => setBillSent(false)}>ตกลง</button>
-          </div>
-        </div>
+        <Modal
+          className="popup"
+          title="เรียกเช็คบิลแล้ว"
+          onClose={() => setBillSent(false)}
+          footer={<button type="button" className="btn primary block" data-autofocus onClick={() => setBillSent(false)}>ตกลง</button>}
+        >
+          <div className="popup-icon">🧾</div>
+          <p className="muted">พนักงานจะติดต่อคุณในอีกสักครู่{bill?.payment ? ' หรือสแกน QR พร้อมเพย์ในบิลเพื่อชำระได้เลย' : ''}</p>
+        </Modal>
       )}
 
       {picking && <ItemPicker item={picking} onClose={() => setPicking(null)} onAdd={addToCart} />}

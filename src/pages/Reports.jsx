@@ -24,7 +24,7 @@ function fillBuckets(data) {
   } else {
     keys = data.buckets.map((b) => b.period);
   }
-  return keys.map((k) => byKey.get(k) ?? { period: k, orders: 0, revenue: 0 });
+  return keys.map((k) => byKey.get(k) ?? { period: k, bills: 0, revenue: 0 });
 }
 
 function label(group, period, short = false) {
@@ -59,8 +59,8 @@ export default function Reports() {
         : 'สรุปยอดขายรายปี';
 
   const downloadCsv = () => {
-    const lines = [['ช่วงเวลา', 'จำนวนออเดอร์', 'ยอดขาย (บาท)'], ...rows.map((r) => [label(group, r.period), r.orders, r.revenue]),
-      ['รวม', data.totals.orders, data.totals.revenue]];
+    const lines = [['ช่วงเวลา', 'จำนวนบิล', 'ยอดขาย (บาท)'], ...rows.map((r) => [label(group, r.period), r.bills, r.revenue]),
+      ['รวม', data.totals.bills, data.totals.revenue]];
     const csv = '﻿' + lines.map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -84,6 +84,11 @@ export default function Reports() {
           <div className="stat"><div className="muted small">วันนี้</div><div className="stat-num">{baht(data.quick.today)}</div></div>
           <div className="stat"><div className="muted small">เดือนนี้</div><div className="stat-num">{baht(data.quick.this_month)}</div></div>
           <div className="stat"><div className="muted small">ปีนี้</div><div className="stat-num">{baht(data.quick.this_year)}</div></div>
+          <div className="stat unpaid">
+            <div className="muted small">ยอดค้างชำระ (ยังไม่นับเป็นยอดขาย)</div>
+            <div className="stat-num">{baht(data.outstanding.total)}</div>
+            <div className="muted small">{data.outstanding.orders ? `${data.outstanding.tables} โต๊ะ · ${data.outstanding.orders} ออเดอร์` : 'ไม่มีโต๊ะค้างจ่าย'}</div>
+          </div>
         </div>
       )}
 
@@ -114,13 +119,13 @@ export default function Reports() {
               <h3>{title}</h3>
               <div className="row gap wrap small">
                 <span>ยอดรวม <strong className="brand">{baht(data.totals.revenue)}</strong></span>
-                <span className="muted">· {data.totals.orders.toLocaleString('th-TH')} ออเดอร์</span>
-                <span className="muted">· เฉลี่ย {baht(data.totals.orders ? Math.round(data.totals.revenue / data.totals.orders) : 0)}/ออเดอร์</span>
+                <span className="muted">· {data.totals.bills.toLocaleString('th-TH')} บิล</span>
+                <span className="muted">· เฉลี่ย {baht(data.totals.bills ? Math.round(data.totals.revenue / data.totals.bills) : 0)}/บิล</span>
               </div>
             </div>
             {data.payments.length > 0 && (
               <div className="row gap wrap small pay-split">
-                <span className="muted">รับชำระแล้ว (เช็คบิล):</span>
+                <span className="muted">รับชำระด้วย:</span>
                 {data.payments.map((p) => (
                   <span key={p.method} className="pay-chip">
                     {p.method === 'promptpay' ? '📱' : '💵'} {METHOD_LABEL[p.method] ?? p.method} <strong>{baht(p.total)}</strong>
@@ -134,7 +139,7 @@ export default function Reports() {
             ) : (
               <div className={`bars bars-${group}`}>
                 {rows.map((r) => (
-                  <div key={r.period} className="bar-col" title={`${label(group, r.period)}: ${baht(r.revenue)} (${r.orders} ออเดอร์)`}>
+                  <div key={r.period} className="bar-col" title={`${label(group, r.period)}: ${baht(r.revenue)} (${r.bills} บิล)`}>
                     <div className="bar-track"><div className="bar" style={{ height: `${(r.revenue / max) * 100}%` }} /></div>
                     <div className="bar-label">{label(group, r.period, true)}</div>
                   </div>
@@ -145,10 +150,10 @@ export default function Reports() {
 
           <div className="report-grid">
             <table className="grid">
-              <thead><tr><th>{group === 'day' ? 'วันที่' : group === 'month' ? 'เดือน' : 'ปี'}</th><th className="num">ออเดอร์</th><th className="num">ยอดขาย</th></tr></thead>
+              <thead><tr><th>{group === 'day' ? 'วันที่' : group === 'month' ? 'เดือน' : 'ปี'}</th><th className="num">บิล</th><th className="num">ยอดขาย</th></tr></thead>
               <tbody>
-                {rows.filter((r) => r.orders > 0 || group !== 'day').map((r) => (
-                  <tr key={r.period} className={r.orders ? '' : 'dim'}>
+                {rows.filter((r) => r.bills > 0 || group !== 'day').map((r) => (
+                  <tr key={r.period} className={r.bills ? '' : 'dim'}>
                     <td>
                       {group === 'year' || group === 'month' ? (
                         <button className="link" onClick={() => {
@@ -158,13 +163,13 @@ export default function Reports() {
                         }}>{label(group, r.period)}</button>
                       ) : label(group, r.period)}
                     </td>
-                    <td className="num">{r.orders.toLocaleString('th-TH')}</td>
+                    <td className="num">{r.bills.toLocaleString('th-TH')}</td>
                     <td className="num">{baht(r.revenue)}</td>
                   </tr>
                 ))}
-                {group === 'day' && data.totals.orders === 0 && <tr><td colSpan={3} className="muted center">ยังไม่มียอดขายในเดือนนี้</td></tr>}
+                {group === 'day' && data.totals.bills === 0 && <tr><td colSpan={3} className="muted center">ยังไม่มียอดขายในเดือนนี้</td></tr>}
               </tbody>
-              <tfoot><tr><th>รวม</th><th className="num">{data.totals.orders.toLocaleString('th-TH')}</th><th className="num">{baht(data.totals.revenue)}</th></tr></tfoot>
+              <tfoot><tr><th>รวม</th><th className="num">{data.totals.bills.toLocaleString('th-TH')}</th><th className="num">{baht(data.totals.revenue)}</th></tr></tfoot>
             </table>
 
             <table className="grid">
@@ -177,7 +182,10 @@ export default function Reports() {
               </tbody>
             </table>
           </div>
-          <p className="muted small">นับจากทุกออเดอร์ที่ไม่ถูกยกเลิก ตามเวลาประเทศไทย</p>
+          <p className="muted small">
+            นับเฉพาะบิลที่ชำระแล้ว ตามเวลาที่ชำระ (เวลาประเทศไทย)
+            {data.unbilled.orders > 0 && ` · มีออเดอร์เก่าที่ไม่เคยเช็คบิล ${data.unbilled.orders.toLocaleString('th-TH')} ออเดอร์ รวม ${baht(data.unbilled.total)} ไม่รวมอยู่ในรายงานนี้`}
+          </p>
         </>
       )}
     </div>
