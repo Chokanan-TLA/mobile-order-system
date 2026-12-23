@@ -4,11 +4,15 @@ import { api, baht, timeAgo, beep, printLater } from '../api.js';
 import { usePolling } from '../usePolling.js';
 import StaffGate from '../components/StaffGate.jsx';
 import MenuImage from '../components/MenuImage.jsx';
+import Icon from '../components/Icon.jsx';
 import Reports from './Reports.jsx';
 import Settings from './Settings.jsx';
 import ItemEditor, { newItem } from './admin/ItemEditor.jsx';
 import BillModal from './admin/BillModal.jsx';
 import { alertDialog, confirmDialog, promptDialog } from '../components/Dialog.jsx';
+
+// key (also the icon's name), label
+const TABS = [['menu', 'เมนู'], ['categories', 'หมวดหมู่'], ['tables', 'โต๊ะ'], ['sales', 'ยอดขาย'], ['settings', 'ตั้งค่า']];
 
 export default function Admin() {
   return <StaffGate title="หลังร้าน (Admin)">{({ logout }) => <AdminPanel logout={logout} />}</StaffGate>;
@@ -37,25 +41,32 @@ function AdminPanel({ logout }) {
   return (
     <div className="admin">
       <header className="admin-header no-print">
-        <h1>หลังร้าน</h1>
-        <nav className="tabs">
-          {[['menu', 'เมนู'], ['categories', 'หมวดหมู่'], ['tables', 'โต๊ะ & QR Code'], ['reports', 'ยอดขาย'], ['settings', 'ตั้งค่า']].map(([k, label]) => (
-            <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>
-              {label}
-              {k === 'tables' && billCount > 0 && <span className="alert-count" title="โต๊ะที่ขอเช็คบิล">{billCount}</span>}
+        <div className="admin-bar">
+          <h1>หลังร้าน</h1>
+          <nav className="admin-nav" aria-label="เมนูหลังร้าน">
+            {TABS.map(([k, label]) => (
+              <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>
+                <Icon name={k} size={22} />
+                <span>{label}</span>
+                {k === 'tables' && billCount > 0 && <span className="alert-count" title="โต๊ะที่ขอเช็คบิล">{billCount}</span>}
+              </button>
+            ))}
+          </nav>
+          <div className="row gap">
+            <a className="btn ghost" href="/kitchen" target="_blank" rel="noreferrer" aria-label="เปิดจอครัว">
+              <Icon name="kitchen" /><span className="desktop-text">จอครัว</span>
+            </a>
+            <button className="btn ghost" aria-label="ออกจากระบบ" onClick={logout}>
+              <Icon name="logout" /><span className="desktop-text">ออกจากระบบ</span>
             </button>
-          ))}
-        </nav>
-        <div className="row gap">
-          <a className="btn ghost" href="/kitchen" target="_blank" rel="noreferrer">เปิดจอครัว</a>
-          <button className="btn ghost" onClick={logout}>ออกจากระบบ</button>
+          </div>
         </div>
       </header>
       <main className="admin-main">
         {tab === 'menu' && <MenuAdmin />}
         {tab === 'categories' && <CategoryAdmin />}
         {tab === 'tables' && <TableAdmin tables={tables} reload={loadTables} />}
-        {tab === 'reports' && <Reports />}
+        {tab === 'sales' && <Reports />}
         {tab === 'settings' && <Settings />}
       </main>
     </div>
@@ -91,44 +102,49 @@ function MenuAdmin() {
 
   return (
     <>
-      <div className="row between">
+      <div className="page-head">
         <h2>เมนูทั้งหมด ({menu.items.length})</h2>
         <button className="btn primary" onClick={() => setEditing(newItem(cats[0]?.id))}>+ เพิ่มเมนู</button>
       </div>
-      <table className="grid desktop-only">
-        <thead><tr><th>เมนู</th><th>หมวดหมู่</th><th>ราคา</th><th>ตัวเลือก</th><th>สถานะ</th><th /></tr></thead>
+      <table className="grid item-table">
+        <thead><tr><th>เมนู</th><th>หมวดหมู่</th><th className="num">ราคา</th><th className="desktop-cell">ตัวเลือก</th><th>สถานะ</th><th /></tr></thead>
         <tbody>
           {menu.items.map((i) => (
             <tr key={i.id} className={i.available ? '' : 'dim'}>
-              <td>
+              <td className="item-cell">
                 <div className="row gap">
                   <MenuImage className="thumb" src={i.image_url} name={i.name} />
-                  <div><strong>{i.name}</strong><div className="muted small clamp">{i.description}</div></div>
+                  <div className="grow">
+                    <strong className="one-line" title={i.name}>{i.name}</strong>
+                    <div className="muted small one-line" title={i.description}>{i.description}</div>
+                  </div>
                 </div>
               </td>
-              <td>{catName(i.category_id)}</td>
-              <td>{baht(i.price)}</td>
-              <td className="small">{i.options.map((g) => g.name).join(', ') || '—'}</td>
+              <td className="nowrap">{catName(i.category_id)}</td>
+              <td className="num">{baht(i.price)}</td>
+              <td className="small desktop-cell">{i.options.map((g) => g.name).join(', ') || '—'}</td>
               <td>
                 <button className={`pill ${i.available ? 'on' : 'off'}`} onClick={() => toggle(i)}>{i.available ? 'ขายอยู่' : 'หมด'}</button>
               </td>
-              <td className="nowrap">
-                <button className="btn ghost" onClick={() => setEditing(structuredClone(i))}>แก้ไข</button>
-                <button className="btn ghost danger" onClick={() => remove(i)}>ลบ</button>
+              <td>
+                <div className="row gap end">
+                  <button className="btn ghost small" onClick={() => setEditing(structuredClone(i))}>แก้ไข</button>
+                  <button className="btn ghost small danger" onClick={() => remove(i)}>ลบ</button>
+                </div>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <div className="menu-cards mobile-only">
+      <div className="item-cards">
         {menu.items.map((i) => (
-          <article key={i.id} className={`menu-card ${i.available ? '' : 'sold-out'}`}>
-            <div className="menu-card-top">
-              <MenuImage className="menu-card-img" src={i.image_url} name={i.name} />
-              <div className="menu-card-body">
-                <div className="menu-card-title">
+          <article key={i.id} className={`item-card ${i.available ? '' : 'sold-out'}`}>
+            <div className="item-card-top">
+              <MenuImage className="item-card-img" src={i.image_url} name={i.name} />
+              <div className="item-card-body">
+                <div className="item-card-title">
                   <strong>{i.name}</strong>
-                  <span className="menu-card-price">{baht(i.price)}</span>
+                  <span className="item-card-price">{baht(i.price)}</span>
                 </div>
                 {i.description && <div className="muted small clamp">{i.description}</div>}
                 <div className="chips">
@@ -137,7 +153,7 @@ function MenuAdmin() {
                 </div>
               </div>
             </div>
-            <div className="menu-card-actions">
+            <div className="item-card-actions">
               <button className={`pill ${i.available ? 'on' : 'off'}`} onClick={() => toggle(i)}>{i.available ? '● ขายอยู่' : '● หมด'}</button>
               <div className="row gap">
                 <button className="btn ghost small" onClick={() => setEditing(structuredClone(i))}>แก้ไข</button>
@@ -177,22 +193,24 @@ function CategoryAdmin() {
   return (
     <>
       <h2>หมวดหมู่</h2>
-      <form className="row gap" onSubmit={add}>
+      <form className="add-form" onSubmit={add}>
         <input required placeholder="ชื่อหมวดหมู่ใหม่" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="btn primary">เพิ่ม</button>
       </form>
-      <table className="grid">
-        <thead><tr><th>ลำดับ</th><th>ชื่อ</th><th /></tr></thead>
-        <tbody>
-          {cats.map((c) => (
-            <tr key={c.id}>
-              <td><input type="number" className="w60" defaultValue={c.sort_order} onBlur={(e) => Number(e.target.value) !== c.sort_order && update(c, { sort_order: Number(e.target.value) })} /></td>
-              <td><input defaultValue={c.name} onBlur={(e) => e.target.value.trim() && e.target.value !== c.name && update(c, { name: e.target.value })} /></td>
-              <td><button className="btn ghost danger" onClick={() => remove(c)}>ลบ</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {/* Rows like a table on wide screens, cards on phones. */}
+      <div className="cat-list">
+        <div className="cat-head"><span>ลำดับ</span><span>ชื่อ</span></div>
+        {cats.map((c) => (
+          <div key={c.id} className="cat-row">
+            <label className="cat-order">
+              <span>ลำดับ</span>
+              <input type="number" defaultValue={c.sort_order} onBlur={(e) => Number(e.target.value) !== c.sort_order && update(c, { sort_order: Number(e.target.value) })} />
+            </label>
+            <input className="cat-name" aria-label="ชื่อหมวดหมู่" defaultValue={c.name} onBlur={(e) => e.target.value.trim() && e.target.value !== c.name && update(c, { name: e.target.value })} />
+            <button className="btn ghost small danger" onClick={() => remove(c)}>ลบ</button>
+          </div>
+        ))}
+      </div>
     </>
   );
 }
@@ -245,8 +263,8 @@ function TableAdmin({ tables, reload }) {
 
   return (
     <>
-      <div className="row between no-print">
-        <h2>โต๊ะ & QR Code</h2>
+      <div className="page-head no-print">
+        <h2>โต๊ะและ QR Code</h2>
         <button className="btn ghost" onClick={() => printLater()}>พิมพ์ QR ทั้งหมด</button>
       </div>
       {requested.length > 0 && (
@@ -257,7 +275,7 @@ function TableAdmin({ tables, reload }) {
           ))}
         </div>
       )}
-      <form className="row gap no-print" onSubmit={(e) => { e.preventDefault(); call('/admin/tables', 'POST', { name }); setName(''); }}>
+      <form className="add-form no-print" onSubmit={(e) => { e.preventDefault(); call('/admin/tables', 'POST', { name }); setName(''); }}>
         <input required placeholder="ชื่อโต๊ะ เช่น โต๊ะ 6" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="btn primary">เพิ่มโต๊ะ</button>
       </form>
@@ -278,7 +296,7 @@ function TableAdmin({ tables, reload }) {
             )}
             {qrs[t.id] && <img src={qrs[t.id]} alt={`QR ${t.name}`} />}
             <div className="print-only small">สแกนเพื่อสั่งอาหาร</div>
-            <a className="small mono no-print" href={`/t/${t.token}`} target="_blank" rel="noreferrer">/t/{t.token}</a>
+            <a className="qr-link small mono no-print" href={`/t/${t.token}`} target="_blank" rel="noreferrer">/t/{t.token}</a>
             <div className="no-print small">
               บิลปัจจุบัน: {t.order_count} ออเดอร์ · <strong>{baht(t.bill_total)}</strong>
             </div>

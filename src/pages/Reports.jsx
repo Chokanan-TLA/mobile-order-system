@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, baht, printLater, METHOD_LABEL } from '../api.js';
 
 const MODES = [
@@ -49,7 +49,16 @@ export default function Reports() {
       .catch((e) => setError(e.message));
   }, [group, year, month]);
 
+  // A month of bars is wider than a phone: start at today, not at the 1st.
+  const barsRef = useRef(null);
+  useEffect(() => {
+    const box = barsRef.current;
+    const bar = box?.querySelector('.today');
+    if (box) box.scrollLeft = bar ? bar.offsetLeft + bar.offsetWidth - box.clientWidth * 0.8 : 0;
+  }, [data]);
+
   const rows = data ? fillBuckets(data) : [];
+  const todayKey = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
   const max = Math.max(1, ...rows.map((r) => r.revenue));
   const years = Array.from({ length: 6 }, (_, i) => today.getFullYear() - i);
 
@@ -71,7 +80,7 @@ export default function Reports() {
 
   return (
     <div className="reports">
-      <div className="row between wrap gap no-print">
+      <div className="page-head no-print">
         <h2>สรุปยอดขาย</h2>
         <div className="row gap">
           <button className="btn ghost small" disabled={!data} onClick={downloadCsv}>ดาวน์โหลด CSV</button>
@@ -85,9 +94,9 @@ export default function Reports() {
           <div className="stat"><div className="muted small">เดือนนี้</div><div className="stat-num">{baht(data.quick.this_month)}</div></div>
           <div className="stat"><div className="muted small">ปีนี้</div><div className="stat-num">{baht(data.quick.this_year)}</div></div>
           <div className="stat unpaid">
-            <div className="muted small">ยอดค้างชำระ (ยังไม่นับเป็นยอดขาย)</div>
+            <div className="muted small">ยอดค้างชำระ</div>
             <div className="stat-num">{baht(data.outstanding.total)}</div>
-            <div className="muted small">{data.outstanding.orders ? `${data.outstanding.tables} โต๊ะ · ${data.outstanding.orders} ออเดอร์` : 'ไม่มีโต๊ะค้างจ่าย'}</div>
+            <div className="muted small">{data.outstanding.orders ? `${data.outstanding.tables} โต๊ะ ยังไม่นับเป็นยอดขาย` : 'ไม่มีโต๊ะค้างจ่าย'}</div>
           </div>
         </div>
       )}
@@ -137,9 +146,9 @@ export default function Reports() {
             {rows.length === 0 ? (
               <p className="muted center">ยังไม่มียอดขาย</p>
             ) : (
-              <div className={`bars bars-${group}`}>
+              <div ref={barsRef} className={`bars bars-${group}`}>
                 {rows.map((r) => (
-                  <div key={r.period} className="bar-col" title={`${label(group, r.period)}: ${baht(r.revenue)} (${r.bills} บิล)`}>
+                  <div key={r.period} className={`bar-col ${r.period === todayKey ? 'today' : ''}`} title={`${label(group, r.period)}: ${baht(r.revenue)} (${r.bills} บิล)`}>
                     <div className="bar-track"><div className="bar" style={{ height: `${(r.revenue / max) * 100}%` }} /></div>
                     <div className="bar-label">{label(group, r.period, true)}</div>
                   </div>

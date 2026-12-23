@@ -1,5 +1,4 @@
-import { test, expect } from '@playwright/test';
-import { api, newTable, openAdmin, order } from './helpers.js';
+import { api, expect, newTable, openAdmin, openTab, order, test } from './helpers.js';
 
 test('clearing a table warns about the orders still in the kitchen, then cancels them', async ({ page, request }) => {
   const table = await newTable(request, 'โต๊ะเคลียร์');
@@ -8,7 +7,7 @@ test('clearing a table warns about the orders still in the kitchen, then cancels
   const cooking = await order(request, table, 'ผัดไทย', 2); // 140
 
   await openAdmin(page);
-  await page.getByRole('button', { name: 'โต๊ะ & QR Code' }).click();
+  await openTab(page, 'โต๊ะ');
   const card = page.locator('.qr-card').filter({ hasText: table.name });
   await card.getByRole('button', { name: 'เคลียร์โต๊ะ' }).click();
 
@@ -27,7 +26,7 @@ test('the sales page counts a sale when it is paid and shows unpaid orders apart
   await order(request, table, 'น้ำเปล่า', 3); // 45
 
   await openAdmin(page);
-  await page.getByRole('button', { name: 'ยอดขาย' }).click();
+  await openTab(page, 'ยอดขาย');
   const unpaid = page.locator('.stat').filter({ hasText: 'ยอดค้างชำระ' });
   const today = page.locator('.stat').filter({ hasText: 'วันนี้' });
   await expect(unpaid).toContainText('฿45');
@@ -35,7 +34,7 @@ test('the sales page counts a sale when it is paid and shows unpaid orders apart
 
   await api(request, 'POST', `/admin/tables/${table.id}/checkout`, { method: 'cash' });
   await page.reload();
-  await page.getByRole('button', { name: 'ยอดขาย' }).click();
+  await openTab(page, 'ยอดขาย');
   await expect(today).toContainText('฿45');
   await expect(unpaid).toContainText('฿0');
 });

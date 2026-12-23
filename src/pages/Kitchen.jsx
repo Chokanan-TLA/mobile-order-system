@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, baht, timeAgo, clock, STATUS_LABEL, beep } from '../api.js';
 import { usePolling } from '../usePolling.js';
 import StaffGate from '../components/StaffGate.jsx';
+import Icon from '../components/Icon.jsx';
 import { alertDialog, confirmDialog } from '../components/Dialog.jsx';
 
 const COLUMNS = [
@@ -20,6 +21,7 @@ function Board({ logout }) {
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   const [sound, setSound] = useState(true);
+  const [tab, setTab] = useState('new'); // the column shown on phones
   const seen = useRef(null);
   const seenReq = useRef(null);
 
@@ -79,25 +81,32 @@ function Board({ logout }) {
   return (
     <div className="kds">
       <header className="kds-header">
-        <h1>ครัว · Kitchen Display</h1>
+        <h1>ครัว<span className="desktop-text"> · Kitchen Display</span></h1>
         <div className="row gap">
-          {error && <span className="error">{error}</span>}
-          <label className="row gap small"><input type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); if (e.target.checked) beep(); }} /> เสียงแจ้งเตือน</label>
-          <button className="btn ghost light" onClick={logout}>ออกจากระบบ</button>
+          <label className="check"><input type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); if (e.target.checked) beep(); }} /> เสียงเตือน</label>
+          <button className="btn ghost light" aria-label="ออกจากระบบ" onClick={logout}><Icon name="logout" /><span className="desktop-text">ออกจากระบบ</span></button>
         </div>
       </header>
+      {error && <div className="kds-error">{error}</div>}
       {requests.length > 0 && (
         <div className="kds-requests">
           {requests.map((r) => (
-            <div key={r.id} className={`req req-${r.type}`}>
-              <span>{r.type === 'bill' ? '🧾' : '🔔'} <strong>{r.table_name}</strong> {r.type === 'bill' ? 'ขอเช็คบิล' : 'เรียกพนักงาน'}</span>
-              <span className="small">{timeAgo(r.created_at, now)}</span>
+            <div key={r.id} className={`kds-call call-${r.type}`}>
+              <span className="grow">{r.type === 'bill' ? '🧾' : '🔔'} <strong>{r.table_name}</strong> {r.type === 'bill' ? 'ขอเช็คบิล' : 'เรียกพนักงาน'}</span>
+              <span className="small nowrap">{timeAgo(r.created_at, now)}</span>
               <button className="btn primary small" onClick={() => ackRequest(r)}>รับทราบ</button>
             </div>
           ))}
         </div>
       )}
-      <div className="kds-cols">
+      <nav className="kds-tabs" aria-label="สถานะออเดอร์">
+        {COLUMNS.map((col) => (
+          <button key={col.status} className={`t-${col.status} ${tab === col.status ? 'active' : ''}`} aria-pressed={tab === col.status} onClick={() => setTab(col.status)}>
+            {col.title} <span className="count">{orders.filter((o) => o.status === col.status).length}</span>
+          </button>
+        ))}
+      </nav>
+      <div className={`kds-cols show-${tab}`}>
         {COLUMNS.map((col) => {
           const list = orders.filter((o) => o.status === col.status);
           return (
@@ -107,7 +116,7 @@ function Board({ logout }) {
                 const mins = (now - new Date(o.created_at).getTime()) / 60000;
                 return (
                   <article key={o.id} className={`ticket ${mins > 15 && col.status !== 'ready' ? 'late' : ''}`}>
-                    <div className="row between">
+                    <div className="ticket-head">
                       <strong className="ticket-table">{o.table_name}{o.paid && <span className="paid-tag">จ่ายแล้ว</span>}</strong>
                       <span className="muted small">#{o.id} · {clock(o.created_at)} · {timeAgo(o.created_at, now)}</span>
                     </div>
@@ -121,14 +130,12 @@ function Board({ logout }) {
                       ))}
                     </ul>
                     {o.note && <div className="note">หมายเหตุ: {o.note}</div>}
-                    <div className="row between ticket-actions">
+                    <div className="ticket-actions">
                       <span className="muted small">{baht(o.total)}</span>
-                      <div className="row gap">
-                        {col.status === 'new' && (
-                          <button className="btn ghost danger" onClick={() => cancel(o)}>ยกเลิก</button>
-                        )}
-                        <button className="btn primary" onClick={() => move(o, col.next)}>{col.action}</button>
-                      </div>
+                      {col.status === 'new' && (
+                        <button className="btn ghost danger" onClick={() => cancel(o)}>ยกเลิก</button>
+                      )}
+                      <button className="btn primary" onClick={() => move(o, col.next)}>{col.action}</button>
                     </div>
                   </article>
                 );

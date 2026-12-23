@@ -1,5 +1,4 @@
-import { test, expect } from '@playwright/test';
-import { api, openAdmin, pageOverflow } from './helpers.js';
+import { api, expect, openAdmin, pageOverflow, test } from './helpers.js';
 
 async function openEditor(page, name) {
   await openAdmin(page);

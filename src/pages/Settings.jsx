@@ -194,19 +194,29 @@ export default function Settings() {
           <input value={form.account_name} maxLength={80} placeholder="เช่น นายสมชาย ใจดี" onChange={(e) => set({ account_name: e.target.value })} />
         </label>
 
-        {preview && (
-          <div className="pp-preview">
-            <PromptPayQR payment={preview} />
-            <p className="small muted">
-              ตัวอย่างบิลยอด ฿{SAMPLE_AMOUNT} ลองสแกนด้วยแอปธนาคารเพื่อตรวจว่าชื่อบัญชีถูกต้อง (ไม่ต้องกดยืนยันโอน)
-            </p>
-          </div>
-        )}
         <p className="note-box small">
           ระบบยังตรวจสอบเงินเข้าเองไม่ได้ เมื่อลูกค้าโอนแล้ว ให้พนักงานดูยอดเงินเข้าในแอปธนาคาร แล้วกด "รับโอน/พร้อมเพย์"
           ในหน้าเช็คบิล ระบบจึงจะบันทึกยอดขายและเคลียร์โต๊ะ
         </p>
       </section>
+
+      <aside className="settings-card settings-preview">
+        <h3>ตัวอย่างบนบิล</h3>
+        <div className="sample-bill">
+          <div className="receipt-shop">{form.shop_name || 'ชื่อร้านของคุณ'}</div>
+          <div className="small muted">บิลค่าอาหาร · โต๊ะ 1</div>
+          <div className="row between receipt-total"><span>รวมทั้งหมด</span><strong>฿{SAMPLE_AMOUNT}</strong></div>
+          {preview && form.enabled ? <PromptPayQR payment={preview} /> : (
+            <p className="sample-empty small muted">
+              {!form.enabled ? 'ปิดรับชำระด้วยพร้อมเพย์อยู่ บิลจะไม่มี QR'
+                : form.mode === 'id' ? 'ใส่เบอร์หรือเลขพร้อมเพย์ แล้ว QR จะแสดงตรงนี้' : 'อัปโหลดรูป QR ของร้าน แล้ว QR จะแสดงตรงนี้'}
+            </p>
+          )}
+        </div>
+        {preview && form.enabled && (
+          <p className="small muted">ลองสแกนด้วยแอปธนาคารเพื่อตรวจว่าชื่อบัญชีถูกต้อง (ไม่ต้องกดยืนยันโอน)</p>
+        )}
+      </aside>
 
       <div className="row gap end settings-actions">
         {savedAt && <span className="ok small">✓ บันทึกแล้ว</span>}
