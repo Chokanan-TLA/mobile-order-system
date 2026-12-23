@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../../api.js';
 import { alertDialog } from '../../components/Dialog.jsx';
 import Modal from '../../components/Modal.jsx';
+import Switch from '../../components/Switch.jsx';
+import PicturePicker from './PicturePicker.jsx';
 
 const newChoice = () => ({ name: '', price: 0 });
 const newGroup = () => ({ name: '', required: false, max: 1, choices: [newChoice()] });
@@ -56,10 +58,9 @@ export default function ItemEditor({ item, cats, onClose, onSaved }) {
           <input type="number" value={f.sort_order} placeholder={f.id ? '' : 'ต่อท้ายหมวด'} onChange={(e) => set('sort_order', e.target.value)} />
         </label>
         <label className="field span2"><span>คำอธิบาย</span><input value={f.description} onChange={(e) => set('description', e.target.value)} /></label>
-        <label className="field span2"><span>URL รูปภาพ</span><input value={f.image_url} placeholder="https://..." onChange={(e) => set('image_url', e.target.value.trim())} /></label>
-        {f.image_url && <ImagePreview url={f.image_url} />}
-        <label className="check"><input type="checkbox" checked={f.available} onChange={(e) => set('available', e.target.checked)} /> พร้อมขาย</label>
+        <Switch checked={f.available} onChange={(on) => set('available', on)} label="เปิดขาย" on="ขายอยู่" off="หมด" />
       </div>
+      <PicturePicker url={f.image_url} upload={f.image_data} onChange={(picture) => setF((x) => ({ ...x, ...picture }))} />
 
       <h3>ตัวเลือกเสริม</h3>
       {f.options.map((g, gi) => (
@@ -82,29 +83,5 @@ export default function ItemEditor({ item, cats, onClose, onSaved }) {
       ))}
       <button type="button" className="btn ghost" onClick={() => set('options', [...f.options, newGroup()])}>+ เพิ่มกลุ่มตัวเลือก</button>
     </Modal>
-  );
-}
-
-function ImagePreview({ url }) {
-  const [state, setState] = useState('loading');
-  useEffect(() => setState('loading'), [url]);
-  const bad = !/^https?:\/\//i.test(url);
-  return (
-    <div className="span2 img-preview">
-      {!bad && (
-        <img src={url} alt="" referrerPolicy="no-referrer" onLoad={() => setState('ok')} onError={() => setState('error')} style={{ display: state === 'ok' ? 'block' : 'none' }} />
-      )}
-      <div className="small">
-        {bad && <span className="error">ลิงก์ต้องขึ้นต้นด้วย https://</span>}
-        {!bad && state === 'loading' && <span className="muted">กำลังโหลดรูป...</span>}
-        {!bad && state === 'ok' && <span className="ok">✓ รูปนี้แสดงได้</span>}
-        {!bad && state === 'error' && (
-          <span className="error">
-            โหลดรูปจากลิงก์นี้ไม่ได้ ลิงก์ต้องเป็นไฟล์รูปโดยตรง (เปิดแล้วเห็นแค่รูป) และเว็บต้นทางต้องอนุญาตให้เว็บอื่นแสดงรูป
-            ลองคลิกขวาที่รูป → "คัดลอกที่อยู่รูปภาพ" หรือใช้ลิงก์จากที่ฝากรูป เช่น Google Drive แบบสาธารณะ / Imgur
-          </span>
-        )}
-      </div>
-    </div>
   );
 }

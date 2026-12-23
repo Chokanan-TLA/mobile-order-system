@@ -2,17 +2,23 @@
 // Every function takes `db` ({ query }), so it can run inside a transaction.
 import { httpError } from './pricing.js';
 
-const TZ = 'Asia/Bangkok';
+export const TZ = 'Asia/Bangkok';
 
 // A visit starts when the table was last paid or cleared. Unpaid orders from
 // before that belong to earlier customers, so they are nobody's bill any more.
 const THIS_VISIT = 'o.created_at >= t.session_started_at';
 const UNPAID = `o.bill_id IS NULL AND o.status <> 'cancelled' AND ${THIS_VISIT}`;
 
-const money = (sum) => `COALESCE(ROUND((${sum})::numeric, 2), 0)::float8`;
+// A waiter call ends when staff acknowledge it. A bill request keeps counting
+// after that, until the table is paid or orders something else.
+const CURRENT_CALL = `(r.status = 'open' OR (r.type = 'bill' AND r.created_at >= t.session_started_at
+  AND NOT EXISTS (SELECT 1 FROM orders later WHERE later.table_id = t.id AND later.created_at > r.created_at)))`;
+
+export const money = (sum) => `COALESCE(ROUND((${sum})::numeric, 2), 0)::float8`;
 
 const ORDER_WITH_ITEMS = `
-  SELECT o.id, o.status, o.note, o.total, o.created_at, o.updated_at, o.bill_id IS NOT NULL AS paid,
+  SELECT o.id, o.status, o.note, o.total, o.created_at, o.updated_at, o.acked_at IS NOT NULL AS acked,
+         EXISTS (SELECT 1 FROM bills b WHERE b.id = o.bill_id AND b.voided_at IS NULL) AS paid,
          t.id AS table_id, t.name AS table_name,
          COALESCE((SELECT json_agg(json_build_object(
              'id', oi.id, 'name', oi.name, 'qty', oi.qty, 'unit_price', oi.unit_price,
@@ -41,21 +47,52 @@ export async function kitchenOrders(db) {
   return rows;
 }
 
-// Tables with what they owe right now and any open calls.
+// Orders nobody has acknowledged in the back office or started in the kitchen.
+export async function newOrders(db) {
+  const { rows } = await db.query(
+    `${ORDER_WITH_ITEMS} WHERE o.status = 'new' AND o.acked_at IS NULL AND (o.bill_id IS NOT NULL OR ${THIS_VISIT}) ORDER BY o.id`,
+  );
+  return rows;
+}
+
+// Tables with what they owe right now, their calls, and since when somebody
+// has been sitting there (their first order or call).
 export async function tablesOverview(db) {
   const { rows } = await db.query(`
-    SELECT t.*, visit.*, calls.*
+    SELECT t.*, visit.order_count, visit.bill_total, visit.kitchen_count, visit.kitchen_total,
+           calls.bill_requested_at, calls.waiter_requested_at, LEAST(visit.first_order_at, calls.first_call_at) AS seated_at
     FROM tables t
     CROSS JOIN LATERAL (
-      SELECT COUNT(*)::int AS order_count, ${money('SUM(o.total)')} AS bill_total,
+      SELECT COUNT(*)::int AS order_count, ${money('SUM(o.total)')} AS bill_total, MIN(o.created_at) AS first_order_at,
              (COUNT(*) FILTER (WHERE o.status <> 'served'))::int AS kitchen_count,
              ${money(`SUM(o.total) FILTER (WHERE o.status <> 'served')`)} AS kitchen_total
       FROM orders o WHERE o.table_id = t.id AND ${UNPAID}) visit
     CROSS JOIN LATERAL (
       SELECT MIN(r.created_at) FILTER (WHERE r.type = 'bill') AS bill_requested_at,
-             MIN(r.created_at) FILTER (WHERE r.type = 'waiter') AS waiter_requested_at
-      FROM service_requests r WHERE r.table_id = t.id AND r.status = 'open') calls
+             MIN(r.created_at) FILTER (WHERE r.type = 'waiter') AS waiter_requested_at,
+             MIN(r.created_at) AS first_call_at
+      FROM service_requests r WHERE r.table_id = t.id AND ${CURRENT_CALL}) calls
     ORDER BY t.id`);
+  return rows;
+}
+
+// The calls of one table, for the customer's page. Status 'done' = staff know.
+export async function tableCalls(db, tableId) {
+  const { rows } = await db.query(
+    `SELECT r.id, r.type, r.status, r.created_at FROM service_requests r JOIN tables t ON t.id = r.table_id
+     WHERE t.id = $1 AND ${CURRENT_CALL} ORDER BY r.id`,
+    [tableId],
+  );
+  return rows;
+}
+
+// Calls of all tables that nobody has acknowledged yet.
+export async function openCalls(db) {
+  const { rows } = await db.query(
+    `SELECT r.id, r.type, r.status, r.created_at, r.table_id, t.name AS table_name
+     FROM service_requests r JOIN tables t ON t.id = r.table_id
+     WHERE r.status = 'open' ORDER BY r.id`,
+  );
   return rows;
 }
 
@@ -118,16 +155,26 @@ async function startNewVisit(db, tableId) {
   return rows[0];
 }
 
+// The cash that was handed over, or null when it is not known.
+function cashReceived(method, received, total) {
+  if (method !== 'cash' || received === undefined || received === null || received === '') return null;
+  const cash = Number(received);
+  if (!Number.isFinite(cash)) throw httpError(400, 'จำนวนเงินที่รับมาไม่ถูกต้อง');
+  if (cash < total) throw httpError(400, `รับเงินมาไม่พอ ยังขาดอีก ${(total - cash).toLocaleString('en-US')} บาท`);
+  return cash;
+}
+
 // The customer has paid: save the bill, mark its orders as paid and free the
 // table. Orders keep their status, so the kitchen still finishes them.
-export async function checkout(db, tableId, { method, seenTotal }) {
+export async function checkout(db, tableId, { method, seenTotal, received }) {
   const { order_ids, ...bill } = await takeBill(db, tableId, seenTotal);
-  let saved = { id: null, paid_at: null };
+  let saved = { id: null, paid_at: null, cash_received: null };
   if (order_ids.length) {
     ({ rows: [saved] } = await db.query(
-      `INSERT INTO bills (table_id, table_name, order_count, total, items, opened_at, paid_at, payment_method)
-       VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp(),$7) RETURNING id, paid_at`,
-      [bill.table_id, bill.table_name, bill.order_count, bill.total, JSON.stringify(bill.items), bill.opened_at, method],
+      `INSERT INTO bills (table_id, table_name, order_count, total, items, opened_at, paid_at, payment_method, cash_received)
+       VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp(),$7,$8) RETURNING id, paid_at, cash_received`,
+      [bill.table_id, bill.table_name, bill.order_count, bill.total, JSON.stringify(bill.items), bill.opened_at, method,
+        cashReceived(method, received, bill.total)],
     ));
     await db.query('UPDATE orders SET bill_id = $1 WHERE id = ANY($2::int[])', [saved.id, order_ids]);
   }
@@ -155,12 +202,14 @@ function periodRange(group, year, month) {
   return [];
 }
 
-// Sales = paid bills, counted when they were paid, in the restaurant's local
-// time. What customers have ordered but not paid yet is reported separately.
+// Sales = paid bills that were not cancelled afterwards, counted when they were
+// paid, in the restaurant's local time. What customers have ordered but not
+// paid yet is reported separately.
 export async function salesReport(db, { group, year, month }) {
   const range = periodRange(group, year, month);
-  const inRange = range.length
-    ? `WHERE b.paid_at >= $1::timestamp AT TIME ZONE '${TZ}' AND b.paid_at < $2::timestamp AT TIME ZONE '${TZ}'` : '';
+  const paidInRange = range.length
+    ? `b.paid_at >= $1::timestamp AT TIME ZONE '${TZ}' AND b.paid_at < $2::timestamp AT TIME ZONE '${TZ}'` : 'TRUE';
+  const inRange = `WHERE ${paidInRange} AND b.voided_at IS NULL`;
   const startOf = (unit) => `date_trunc('${unit}', now() AT TIME ZONE '${TZ}') AT TIME ZONE '${TZ}'`;
 
   const { rows: buckets } = await db.query(
@@ -177,7 +226,9 @@ export async function salesReport(db, { group, year, month }) {
     `SELECT ${money(`SUM(b.total) FILTER (WHERE b.paid_at >= ${startOf('day')})`)} AS today,
             ${money(`SUM(b.total) FILTER (WHERE b.paid_at >= ${startOf('month')})`)} AS this_month,
             ${money('SUM(b.total)')} AS this_year
-     FROM bills b WHERE b.paid_at >= ${startOf('year')}`);
+     FROM bills b WHERE b.paid_at >= ${startOf('year')} AND b.voided_at IS NULL`);
+  const { rows: [voided] } = await db.query(
+    `SELECT COUNT(*)::int AS bills, ${money('SUM(b.total)')} AS total FROM bills b WHERE ${paidInRange} AND b.voided_at IS NOT NULL`, range);
   // outstanding: on a table now, not paid yet. unbilled: left over from tables
   // that were cleared before clearing cancelled their orders, or before bills
   // existed.
@@ -194,5 +245,6 @@ export async function salesReport(db, { group, year, month }) {
     totals: { bills: sum('bills'), revenue: sum('revenue') },
     outstanding: { orders: unpaid.orders, tables: unpaid.tables, total: unpaid.total },
     unbilled: { orders: unpaid.old_orders, total: unpaid.old_total },
+    voided,
   };
 }

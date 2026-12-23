@@ -7,7 +7,12 @@ export async function api(path, { method = 'GET', body, staff = false } = {}) {
   const headers = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (staff) headers['x-admin-pin'] = getPin();
-  const res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let res;
+  try {
+    res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch {
+    throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง');
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
@@ -17,7 +22,11 @@ export async function api(path, { method = 'GET', body, staff = false } = {}) {
   return data;
 }
 
-export const baht = (n) => `฿${Number(n || 0).toLocaleString('th-TH')}`;
+// "฿1,250", or with satang "฿1,250.50".
+export function baht(n) {
+  const value = Number(n || 0);
+  return `฿${value.toLocaleString('th-TH', { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 })}`;
+}
 
 export const STATUS_LABEL = {
   new: 'รับออเดอร์แล้ว',
@@ -37,23 +46,14 @@ export function timeAgo(iso, now = Date.now()) {
 
 export const clock = (iso) => new Date(iso).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
 
-// Short double beep for new orders / calls. Browsers allow sound only after
-// the user has interacted with the page once.
-export function beep() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    [0, 0.25].forEach((t) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.frequency.value = 880;
-      g.gain.setValueAtTime(0.25, ctx.currentTime + t);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.2);
-      o.connect(g).connect(ctx.destination);
-      o.start(ctx.currentTime + t);
-      o.stop(ctx.currentTime + t + 0.2);
-    });
-  } catch { /* audio not allowed yet */ }
-}
+export const dateTime = (iso) =>
+  new Date(iso).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+// The date in Thailand, `daysAgo` days back, as 'YYYY-MM-DD'.
+export const thaiDay = (daysAgo = 0) =>
+  new Date(Date.now() - daysAgo * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+
+export const billNumber = (id) => `#${String(id).padStart(5, '0')}`;
 
 export const METHOD_LABEL = { cash: 'เงินสด', promptpay: 'พร้อมเพย์ / โอน' };
 

@@ -1,32 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { api } from '../api.js';
-import { alertDialog } from '../components/Dialog.jsx';
-import PromptPayQR from '../components/PromptPayQR.jsx';
-import { parseThaiQr, promptpayIdError, promptpayPayload, sanitizeId, withAmount } from '../../shared/promptpay.js';
+import { useRef, useState } from 'react';
+import { api } from '../../api.js';
+import { drawScaled, loadImage } from '../../image.js';
+import { useLoad } from '../../useLoad.js';
+import { alertDialog } from '../../components/Dialog.jsx';
+import Loading from '../../components/Loading.jsx';
+import PromptPayQR from '../../components/PromptPayQR.jsx';
+import Switch from '../../components/Switch.jsx';
+import { parseThaiQr, promptpayIdError, promptpayPayload, sanitizeId, withAmount } from '../../../shared/promptpay.js';
 
 const SAMPLE_AMOUNT = 100;
-
-function loadImage(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('เปิดไฟล์รูปนี้ไม่ได้ ลองใช้ไฟล์ .jpg หรือ .png')); };
-    img.src = url;
-  });
-}
-
-function drawScaled(img, maxSide) {
-  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(img.naturalWidth * scale);
-  canvas.height = Math.round(img.naturalHeight * scale);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return { canvas, ctx };
-}
 
 // Reads the QR inside the shop's picture (a screenshot from the bank app or a
 // photo of the sticker) and returns a smaller copy of the picture to store.
@@ -46,22 +28,20 @@ async function readQrPicture(file) {
   return { payload, dataUrl };
 }
 
-export default function Settings() {
-  const [form, setForm] = useState(null);
+export default function SettingsPage() {
+  const { data: saved, error, reload } = useLoad('/admin/settings');
+  if (!saved) return <Loading error={error} onRetry={reload} />;
+  return <SettingsForm saved={saved} />;
+}
+
+function SettingsForm({ saved }) {
+  const [form, setForm] = useState({ shop_name: saved.shop_name, ...saved.payment });
   const [picture, setPicture] = useState(undefined); // new data URL, null = remove, undefined = keep
   const [reading, setReading] = useState(false);
   const [readNote, setReadNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(null);
   const fileRef = useRef(null);
-
-  const load = () =>
-    api('/admin/settings', { staff: true })
-      .then((s) => { setForm({ shop_name: s.shop_name, ...s.payment }); setPicture(undefined); })
-      .catch((e) => alertDialog(e.message));
-  useEffect(() => { load(); }, []);
-
-  if (!form) return <div className="spinner" />;
 
   const set = (patch) => { setForm((f) => ({ ...f, ...patch })); setSavedAt(null); };
   const shownPicture = picture === undefined ? form.image_url : picture;
@@ -141,20 +121,17 @@ export default function Settings() {
       <section className="settings-card">
         <div className="row between wrap gap">
           <h3>รับชำระเงินด้วยพร้อมเพย์</h3>
-          <label className="switch">
-            <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
-            <span>{form.enabled ? 'แสดง QR ในบิล' : 'ปิดอยู่'}</span>
-          </label>
+          <Switch checked={form.enabled} onChange={(enabled) => set({ enabled })} label="รับชำระเงินด้วยพร้อมเพย์" on="แสดง QR ในบิล" off="ปิดอยู่" />
         </div>
         <p className="muted small">
           เมื่อเปิดใช้ บิลที่พิมพ์และบิลในมือถือลูกค้า (หลังกดเรียกเช็คบิล) จะมี QR พร้อมเพย์ให้สแกนจ่าย
           ถ้าระบบอ่าน QR ได้ จะใส่ยอดเงินของบิลนั้นใน QR ให้เอง ลูกค้าไม่ต้องพิมพ์ยอด
         </p>
 
-        <nav className="seg">
-          <button type="button" className={form.mode === 'image' ? 'active' : ''} onClick={() => set({ mode: 'image' })}>อัปโหลดรูป QR ของร้าน</button>
-          <button type="button" className={form.mode === 'id' ? 'active' : ''} onClick={() => set({ mode: 'id' })}>ใส่เบอร์ / เลขพร้อมเพย์</button>
-        </nav>
+        <div className="seg" role="group" aria-label="วิธีตั้งค่า QR">
+          <button type="button" aria-pressed={form.mode === 'image'} onClick={() => set({ mode: 'image' })}>อัปโหลดรูป QR ของร้าน</button>
+          <button type="button" aria-pressed={form.mode === 'id'} onClick={() => set({ mode: 'id' })}>ใส่เบอร์ / เลขพร้อมเพย์</button>
+        </div>
 
         {form.mode === 'image' ? (
           <div className="settings-grid">

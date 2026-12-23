@@ -93,6 +93,25 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS orders_bill_idx ON orders(bill_id)`,
     ],
   },
+  {
+    id: '003-back-office',
+    sql: [
+      // When the back office acknowledged a new order. NULL = still an alert.
+      `ALTER TABLE orders ADD COLUMN IF NOT EXISTS acked_at TIMESTAMPTZ`,
+      // Cash the customer handed over. NULL = paid another way or not entered.
+      `ALTER TABLE bills ADD COLUMN IF NOT EXISTS cash_received DOUBLE PRECISION`,
+      // A cancelled bill stays in the history with its reason, but is no sale.
+      `ALTER TABLE bills ADD COLUMN IF NOT EXISTS voided_at TIMESTAMPTZ`,
+      `ALTER TABLE bills ADD COLUMN IF NOT EXISTS void_reason TEXT`,
+      // Uploaded menu pictures (images.js). id = hash of the picture.
+      `CREATE TABLE IF NOT EXISTS images (
+        id TEXT PRIMARY KEY,
+        mime TEXT NOT NULL,
+        data BYTEA NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+    ],
+  },
 ];
 
 const appliedMigrations = async (db) => new Set((await db.query('SELECT id FROM schema_migrations')).rows.map((r) => r.id));

@@ -2,15 +2,20 @@ import express from 'express';
 import { query, tx } from './db.js';
 import { newToken } from './schema.js';
 import { priceLine, httpError, ORDER_STATUSES } from './pricing.js';
-import { checkout, clearTable, currentBill, kitchenOrders, orderById, salesReport, tablesOverview, visitOrders } from './billing.js';
+import {
+  checkout, clearTable, currentBill, kitchenOrders, newOrders, openCalls, orderById, salesReport, tableCalls, tablesOverview, visitOrders,
+} from './billing.js';
+import { billById, searchBills, voidBill } from './bills.js';
+import { deleteUnusedImages, imageById, isUploaded, saveImage } from './images.js';
 import { promptpayPayload, promptpayIdError, parseThaiQr, withAmount, sanitizeId } from '../shared/promptpay.js';
 
 const app = express();
 const db = { query };
-// Only the settings page sends large bodies (the shop's QR picture).
+// Only the settings (the shop's QR) and menu items can carry a picture.
 const jsonSmall = express.json({ limit: '200kb' });
 const jsonLarge = express.json({ limit: '3mb' });
-app.use((req, res, next) => (req.path === '/api/admin/settings' ? jsonLarge : jsonSmall)(req, res, next));
+const WITH_PICTURE = /^\/api\/admin\/(settings|items)\b/;
+app.use((req, res, next) => (WITH_PICTURE.test(req.path) ? jsonLarge : jsonSmall)(req, res, next));
 
 const api = express.Router();
 
@@ -92,6 +97,14 @@ api.get('/menu', async (_req, res) => {
   res.json({ categories: cats.rows, items: items.rows });
 });
 
+// Pictures never change (a new picture gets a new address), so browsers and
+// Vercel's cache may keep them for good.
+api.get('/images/:id', async (req, res) => {
+  const { mime, data } = await imageById(db, req.params.id);
+  res.set({ 'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+  res.type(mime).send(data);
+});
+
 api.get('/tables/:token', async (req, res) => {
   const t = await tableByToken(req.params.token);
   res.json({ id: t.id, name: t.name });
@@ -161,11 +174,7 @@ const REQUEST_TYPES = ['waiter', 'bill'];
 
 api.get('/tables/:token/requests', async (req, res) => {
   const t = await tableByToken(req.params.token);
-  const { rows } = await query(
-    `SELECT id, type, status, created_at FROM service_requests WHERE table_id = $1 AND status = 'open' ORDER BY id`,
-    [t.id],
-  );
-  res.json(rows);
+  res.json(await tableCalls(db, t.id));
 });
 
 api.post('/tables/:token/requests', async (req, res) => {
@@ -186,12 +195,7 @@ api.post('/tables/:token/requests', async (req, res) => {
 
 // ---------- staff: kitchen ----------
 api.get('/staff/requests', requireStaff, async (_req, res) => {
-  const { rows } = await query(
-    `SELECT r.id, r.type, r.status, r.created_at, t.name AS table_name
-     FROM service_requests r JOIN tables t ON t.id = r.table_id
-     WHERE r.status = 'open' ORDER BY r.id`,
-  );
-  res.json(rows);
+  res.json(await openCalls(db));
 });
 
 api.patch('/staff/requests/:id', requireStaff, async (req, res) => {
@@ -203,10 +207,23 @@ api.patch('/staff/requests/:id', requireStaff, async (req, res) => {
   res.json(rows[0]);
 });
 
+// The back office has seen these new orders; the kitchen shows that too.
+api.post('/staff/orders/ack', requireStaff, async (req, res) => {
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger);
+  await query('UPDATE orders SET acked_at = now() WHERE id = ANY($1::int[]) AND acked_at IS NULL', [ids]);
+  res.json({ ok: true });
+});
+
 api.post('/staff/login', requireStaff, (_req, res) => res.json({ ok: true }));
 
 api.get('/kitchen/orders', requireStaff, async (_req, res) => {
   res.json(await kitchenOrders(db));
+});
+
+// Everything the kitchen screen shows, in one request.
+api.get('/kitchen/live', requireStaff, async (_req, res) => {
+  const [orders, requests] = await Promise.all([kitchenOrders(db), openCalls(db)]);
+  res.json({ orders, requests });
 });
 
 api.patch('/orders/:id/status', requireStaff, async (req, res) => {
@@ -224,6 +241,13 @@ api.patch('/orders/:id/status', requireStaff, async (req, res) => {
 // ---------- staff: admin ----------
 const admin = express.Router();
 admin.use(requireStaff);
+
+// The state of the tables and what still needs somebody's attention. Every page
+// of the back office asks for this every few seconds.
+admin.get('/live', async (_req, res) => {
+  const [tables, requests, orders] = await Promise.all([tablesOverview(db), openCalls(db), newOrders(db)]);
+  res.json({ tables, requests, orders });
+});
 
 admin.get('/categories', async (_req, res) => {
   res.json((await query('SELECT * FROM categories ORDER BY sort_order, id')).rows);
@@ -255,6 +279,8 @@ admin.delete('/categories/:id', async (req, res) => {
 function cleanItem(body = {}) {
   const name = String(body.name ?? '').trim();
   if (!name) throw httpError(400, 'กรุณาใส่ชื่อเมนู');
+  const image = String(body.image_url ?? '').trim();
+  if (image && !isUploaded(image) && !/^https?:\/\//i.test(image)) throw httpError(400, 'ลิงก์รูปต้องขึ้นต้นด้วย https://');
   const price = Math.round(Number(body.price));
   if (!Number.isFinite(price) || price < 0) throw httpError(400, 'ราคาไม่ถูกต้อง');
   const options = (Array.isArray(body.options) ? body.options : [])
@@ -267,36 +293,59 @@ function cleanItem(body = {}) {
         .filter((c) => c.name),
     }))
     .filter((g) => g.name && g.choices.length);
-  return [
-    body.category_id ? Number(body.category_id) : null,
+  return {
+    category_id: body.category_id ? Number(body.category_id) : null,
     name,
-    String(body.description ?? ''),
+    description: String(body.description ?? ''),
     price,
-    String(body.image_url ?? ''),
-    body.available !== false,
-    JSON.stringify(options),
-    sortOrder(body),
-  ];
+    image_url: image,
+    available: body.available !== false,
+    options: JSON.stringify(options),
+    sort_order: sortOrder(body),
+  };
 }
 
+// Runs `sql` with the item's fields as $1 to $8. A newly uploaded picture
+// (body.image_data, a data: URL) is saved with it and replaces image_url.
+const saveItem = (body, sql, ...more) =>
+  tx(async (conn) => {
+    const i = cleanItem(body);
+    if (body.image_data) i.image_url = await saveImage(conn, body.image_data);
+    const { rows } = await conn.query(sql, [
+      i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order, ...more,
+    ]);
+    if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
+    await deleteUnusedImages(conn);
+    return rows[0];
+  });
+
 admin.post('/items', async (req, res) => {
-  const { rows } = await query(
+  const item = await saveItem(
+    req.body,
     `INSERT INTO menu_items (category_id, name, description, price, image_url, available, options, sort_order)
      VALUES ($1,$2,$3,$4,$5,$6,$7,
        COALESCE($8, (SELECT MAX(sort_order) + 1 FROM menu_items WHERE category_id IS NOT DISTINCT FROM $1), 1)) RETURNING *`,
-    cleanItem(req.body),
   );
-  res.status(201).json(rows[0]);
+  res.status(201).json(item);
 });
 admin.put('/items/:id', async (req, res) => {
-  const { rows } = await query(
+  res.json(await saveItem(
+    req.body,
     `UPDATE menu_items SET category_id=$1, name=$2, description=$3, price=$4, image_url=$5, available=$6, options=$7,
        sort_order=COALESCE($8, sort_order)
      WHERE id=$9 RETURNING *`,
-    [...cleanItem(req.body), id(req)],
+    id(req),
+  ));
+});
+// The items of one category in their new order, after dragging one.
+admin.put('/menu-order', async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : [];
+  if (!ids.length || !ids.every(Number.isInteger)) throw httpError(400, 'ลำดับเมนูไม่ถูกต้อง');
+  await query(
+    'UPDATE menu_items m SET sort_order = x.position FROM unnest($1::int[]) WITH ORDINALITY AS x(id, position) WHERE m.id = x.id',
+    [ids],
   );
-  if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
-  res.json(rows[0]);
+  res.json({ ok: true });
 });
 admin.patch('/items/:id/available', async (req, res) => {
   const { rows } = await query('UPDATE menu_items SET available=$1 WHERE id=$2 RETURNING *', [!!req.body?.available, id(req)]);
@@ -305,6 +354,7 @@ admin.patch('/items/:id/available', async (req, res) => {
 });
 admin.delete('/items/:id', async (req, res) => {
   await query('DELETE FROM menu_items WHERE id=$1', [id(req)]);
+  await deleteUnusedImages(db);
   res.json({ ok: true });
 });
 
@@ -336,7 +386,8 @@ async function tableById(tableId) {
   return rows[0];
 }
 
-// Staff saw the call at the table (from the admin tables page).
+// Staff saw the call at the table. Only used by back office pages that were
+// opened before alerts moved to /admin/live.
 admin.post('/tables/:id/ack', async (req, res) => {
   const type = String(req.body?.type ?? '');
   if (!REQUEST_TYPES.includes(type)) throw httpError(400, 'ประเภทคำขอไม่ถูกต้อง');
@@ -355,7 +406,27 @@ const PAYMENT_METHODS = ['cash', 'promptpay'];
 
 admin.post('/tables/:id/checkout', async (req, res) => {
   const method = PAYMENT_METHODS.includes(req.body?.method) ? req.body.method : 'cash';
-  const bill = await tx((conn) => checkout(conn, id(req), { method, seenTotal: req.body?.total }));
+  const bill = await tx((conn) => checkout(conn, id(req), { method, seenTotal: req.body?.total, received: req.body?.cash_received }));
+  const { shop_name } = await loadSettings();
+  res.json({ ...bill, shop_name });
+});
+
+// ---------- staff: bill history ----------
+const day = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value : '');
+
+admin.get('/bills', async (req, res) => {
+  const { q = '', from, to, offset } = req.query;
+  const found = await searchBills(db, { search: String(q), from: day(from), to: day(to), offset: Math.max(0, Number(offset) || 0) });
+  const { shop_name } = await loadSettings();
+  res.json({ ...found, shop_name });
+});
+admin.get('/bills/:id', async (req, res) => {
+  const { shop_name } = await loadSettings();
+  res.json({ ...(await billById(db, id(req))), shop_name });
+});
+admin.post('/bills/:id/void', async (req, res) => {
+  const { reason, cancel_orders: cancelOrders } = req.body ?? {};
+  const bill = await tx((conn) => voidBill(conn, id(req), { reason, cancelOrders: !!cancelOrders }));
   const { shop_name } = await loadSettings();
   res.json({ ...bill, shop_name });
 });

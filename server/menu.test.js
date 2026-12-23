@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { get, post, put } from './testing.js';
+import { base, get, post, put, sql } from './testing.js';
 
 const itemNamed = async (name) => (await get('/menu')).items.find((i) => i.name === name);
 
@@ -52,4 +52,50 @@ test('a new item without an order goes to the end of its category', async () => 
   await post('/admin/items', { name: 'เมนูใหม่ล่าสุด', price: 10, category_id: first.id });
   const inCategory = (await get('/menu')).items.filter((i) => i.category_id === first.id);
   assert.equal(inCategory.at(-1).name, 'เมนูใหม่ล่าสุด');
+});
+
+test('dragging an item saves the new order of its category', async () => {
+  const [first] = await get('/admin/categories');
+  const inCategory = async () => (await get('/menu')).items.filter((i) => i.category_id === first.id).map((i) => i.id);
+  const ids = await inCategory();
+  const moved = [ids.at(-1), ...ids.slice(0, -1)];
+  assert.equal((await put('/admin/menu-order', { ids: moved })).status, 200);
+  assert.deepEqual(await inCategory(), moved);
+  assert.equal((await put('/admin/menu-order', { ids: ['x'] })).status, 400);
+});
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+test('an uploaded picture is saved with its item, served, and deleted when nothing uses it', async () => {
+  const water = await itemNamed('น้ำเปล่า');
+  const { status, body } = await put(`/admin/items/${water.id}`, { ...water, image_data: `data:image/png;base64,${PNG}` });
+  assert.equal(status, 200);
+  assert.match(body.image_url, /^\/api\/images\/[0-9a-f]{32}$/);
+
+  const picture = await fetch(base().replace('/api', body.image_url));
+  assert.equal(picture.headers.get('content-type'), 'image/png');
+  assert.match(picture.headers.get('cache-control'), /immutable/);
+  assert.equal(Buffer.from(await picture.arrayBuffer()).toString('base64'), PNG);
+
+  // Saving other fields keeps it.
+  await put(`/admin/items/${water.id}`, { ...water, image_url: body.image_url, price: 20 });
+  assert.equal((await itemNamed('น้ำเปล่า')).image_url, body.image_url);
+
+  // A link takes its place: the picture stays for a while, then it is removed.
+  const link = { ...water, image_url: 'https://example.com/water.jpg' };
+  await put(`/admin/items/${water.id}`, link);
+  assert.equal((await sql('SELECT id FROM images')).length, 1);
+  await sql(`UPDATE images SET created_at = now() - INTERVAL '2 hours'`);
+  await put(`/admin/items/${water.id}`, link);
+  assert.equal((await sql('SELECT id FROM images')).length, 0);
+});
+
+test('only pictures and web links are accepted as an item picture', async () => {
+  const water = await itemNamed('น้ำเปล่า');
+  const save = async (picture) => (await put(`/admin/items/${water.id}`, { ...water, ...picture })).status;
+  assert.equal(await save({ image_data: 'data:image/svg+xml;base64,PHN2Zy8+' }), 400);
+  assert.equal(await save({ image_data: 'data:text/html;base64,PGI+' }), 400);
+  assert.equal(await save({ image_url: 'javascript:alert(1)' }), 400);
+  assert.equal(await save({ image_url: '' }), 200);
+  assert.equal((await sql('SELECT id FROM images')).length, 0);
 });

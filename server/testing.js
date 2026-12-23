@@ -13,8 +13,10 @@ before(async () => {
 });
 after(() => server.close());
 
+export const base = () => `http://localhost:${server.address().port}/api`;
+
 async function request(method, path, body) {
-  const res = await fetch(`http://localhost:${server.address().port}/api${path}`, {
+  const res = await fetch(base() + path, {
     method,
     headers: { 'content-type': 'application/json', 'x-admin-pin': 'test-pin' },
     body: body === undefined ? undefined : JSON.stringify(body),

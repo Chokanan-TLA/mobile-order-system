@@ -102,6 +102,7 @@ export default function Order() {
   };
 
   const pending = (type) => requests.some((r) => r.type === type);
+  const billOnItsWay = requests.some((r) => r.type === 'bill' && r.status === 'done'); // staff have seen it
   const callStaff = async (type) => {
     if (pending(type)) return;
     try {
@@ -245,7 +246,9 @@ export default function Order() {
             {bill && (
               <>
                 {pending('bill') && (
-                  <div className="bill-banner">🧾 เรียกเช็คบิลแล้ว กรุณารอพนักงานสักครู่ หรือติดต่อเคาน์เตอร์</div>
+                  <div className="bill-banner">
+                    🧾 {billOnItsWay ? 'พนักงานรับทราบแล้ว กำลังมาเช็คบิลที่โต๊ะ' : 'เรียกเช็คบิลแล้ว กรุณารอพนักงานสักครู่ หรือติดต่อเคาน์เตอร์'}
+                  </div>
                 )}
                 <div className="muted small">รายการอาหารที่สั่ง ({bill.items.reduce((s, l) => s + l.qty, 0)}) · กรุณาตรวจสอบรายการก่อนเรียกเช็คบิล</div>
                 {bill.items.length === 0 && <p className="muted center">ยังไม่มีรายการอาหาร</p>}
