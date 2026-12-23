@@ -13,6 +13,7 @@ import SalesPage from './pages/admin/SalesPage.jsx';
 import BillsPage from './pages/admin/BillsPage.jsx';
 import SettingsPage from './pages/admin/SettingsPage.jsx';
 import { DialogHost } from './components/Dialog.jsx';
+import '@fontsource-variable/noto-sans-thai';
 import './styles.css';
 
 const router = createBrowserRouter([
