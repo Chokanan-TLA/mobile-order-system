@@ -3,6 +3,8 @@ import QRCode from 'qrcode';
 import { api, printLater } from '../../api.js';
 import { alertDialog, confirmDialog, promptDialog } from '../../components/Dialog.jsx';
 import Loading from '../../components/Loading.jsx';
+import { toast } from '../../components/Toast.jsx';
+import { useFormErrors } from '../../useFormErrors.jsx';
 import { useAdmin } from '../Admin.jsx';
 import SubTabs, { TABLE_VIEWS } from './SubTabs.jsx';
 
@@ -10,16 +12,26 @@ export default function QrPage() {
   const { tables, reload } = useAdmin();
   const [name, setName] = useState('');
   const [printing, setPrinting] = useState(null); // the only table to print, or null for all
+  const errors = useFormErrors(name.trim() ? {} : { name: 'ใส่ชื่อโต๊ะ' });
   if (!tables) return <Loading />;
 
-  const send = async (path, method, body) => {
-    await api(`/admin/tables${path}`, { method, body, staff: true }).catch((e) => alertDialog(e.message));
-    reload();
+  // Returns whether it was saved.
+  const send = async (path, method, body, done) => {
+    try {
+      await api(`/admin/tables${path}`, { method, body, staff: true });
+      toast(done);
+      return true;
+    } catch (e) {
+      alertDialog(e.message, { title: 'บันทึกไม่สำเร็จ' });
+      return false;
+    } finally {
+      reload();
+    }
   };
-  const add = (e) => {
+  const add = async (e) => {
     e.preventDefault();
-    send('', 'POST', { name });
-    setName('');
+    if (!errors.check(e)) return;
+    if (await send('', 'POST', { name }, `เพิ่ม${name.trim()}แล้ว`)) setName('');
   };
   const print = (tableId) => {
     setPrinting(tableId);
@@ -27,15 +39,15 @@ export default function QrPage() {
   };
   const rename = async (t) => {
     const next = await promptDialog('ชื่อโต๊ะใหม่', { title: 'เปลี่ยนชื่อโต๊ะ', defaultValue: t.name, okText: 'บันทึก' });
-    if (next && next !== t.name) send(`/${t.id}`, 'PUT', { name: next, active: t.active });
+    if (next && next !== t.name) send(`/${t.id}`, 'PUT', { name: next, active: t.active }, `เปลี่ยนชื่อเป็น ${next} แล้ว`);
   };
   const regenerate = async (t) => {
     const ok = await confirmDialog('QR เดิมของโต๊ะนี้จะสแกนไม่ได้อีก ต้องพิมพ์ QR ใหม่ไปวางที่โต๊ะ', { title: `สร้าง QR ใหม่ให้${t.name}?`, okText: 'สร้าง QR ใหม่' });
-    if (ok) send(`/${t.id}/regenerate`, 'POST');
+    if (ok) send(`/${t.id}/regenerate`, 'POST', undefined, `สร้าง QR ใหม่ให้${t.name}แล้ว`);
   };
   const remove = async (t) => {
     const ok = await confirmDialog('QR ของโต๊ะนี้จะใช้ไม่ได้อีก (โต๊ะที่เคยมีออเดอร์จะลบไม่ได้ เพื่อไม่ให้ยอดขายหาย ให้ใช้ "ปิดโต๊ะ" แทน)', { title: `ลบ${t.name}?`, danger: true, okText: 'ลบโต๊ะ' });
-    if (ok) send(`/${t.id}`, 'DELETE');
+    if (ok) send(`/${t.id}`, 'DELETE', undefined, `ลบ${t.name}แล้ว`);
   };
 
   return (
@@ -45,9 +57,10 @@ export default function QrPage() {
         <SubTabs views={TABLE_VIEWS} label="มุมมองโต๊ะ" />
         <button className="btn ghost" disabled={!tables.some((t) => t.active)} onClick={() => print(null)}>พิมพ์ QR ทั้งหมด</button>
       </div>
-      <form className="add-form no-print" onSubmit={add}>
-        <input required aria-label="ชื่อโต๊ะใหม่" placeholder="ชื่อโต๊ะ เช่น โต๊ะ 6" value={name} onChange={(e) => setName(e.target.value)} />
+      <form className="add-form no-print" noValidate onSubmit={add}>
+        <input aria-label="ชื่อโต๊ะใหม่" placeholder="ชื่อโต๊ะ เช่น โต๊ะ 6" value={name} {...errors.input('name')} onChange={(e) => setName(e.target.value)} />
         <button className="btn primary">เพิ่มโต๊ะ</button>
+        {errors.message('name')}
       </form>
       {tables.length === 0 && <div className="empty"><p className="muted">ยังไม่มีโต๊ะ เพิ่มโต๊ะแรกได้ที่ช่องด้านบน</p></div>}
       <div className="qr-grid">
@@ -62,7 +75,7 @@ export default function QrPage() {
               <button className="btn ghost small" onClick={() => print(t.id)}>พิมพ์</button>
               <button className="btn ghost small" onClick={() => rename(t)}>เปลี่ยนชื่อ</button>
               <button className="btn ghost small" onClick={() => regenerate(t)}>สร้าง QR ใหม่</button>
-              <button className="btn ghost small" onClick={() => send(`/${t.id}`, 'PUT', { name: t.name, active: !t.active })}>{t.active ? 'ปิดโต๊ะ' : 'เปิดโต๊ะ'}</button>
+              <button className="btn ghost small" onClick={() => send(`/${t.id}`, 'PUT', { name: t.name, active: !t.active }, `${t.active ? 'ปิด' : 'เปิด'}${t.name}แล้ว`)}>{t.active ? 'ปิดโต๊ะ' : 'เปิดโต๊ะ'}</button>
               <button className="btn ghost small danger" onClick={() => remove(t)}>ลบ</button>
             </div>
           </article>

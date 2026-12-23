@@ -4,6 +4,7 @@ import { api, baht, timeAgo } from '../../api.js';
 import { useNow } from '../../useNow.js';
 import { alertDialog, confirmDialog } from '../../components/Dialog.jsx';
 import Loading from '../../components/Loading.jsx';
+import { toast } from '../../components/Toast.jsx';
 import { useAdmin } from '../Admin.jsx';
 import SubTabs, { TABLE_VIEWS } from './SubTabs.jsx';
 
@@ -33,6 +34,7 @@ export default function TablesPage() {
       ].filter(Boolean).join('\n\n');
       if (!(await confirmDialog(message, { title: `เคลียร์${t.name}?`, danger: true, okText: 'เคลียร์โต๊ะ' }))) return;
       await api(`/admin/tables/${t.id}/clear`, { method: 'POST', body: { total: bill.total }, staff: true });
+      toast(`เคลียร์${t.name}แล้ว พร้อมรับลูกค้าใหม่`);
     } catch (e) {
       alertDialog(e.message);
     }

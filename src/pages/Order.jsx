@@ -6,6 +6,7 @@ import MenuImage from '../components/MenuImage.jsx';
 import PromptPayQR from '../components/PromptPayQR.jsx';
 import Modal from '../components/Modal.jsx';
 import { alertDialog } from '../components/Dialog.jsx';
+import { toast } from '../components/Toast.jsx';
 
 const lineUnit = (item, choices) =>
   item.price +
@@ -34,7 +35,6 @@ export default function Order() {
   const [orders, setOrders] = useState([]);
   const [requests, setRequests] = useState([]);
   const [sending, setSending] = useState(false);
-  const [toast, setToast] = useState('');
   const sectionRefs = useRef({});
 
   useEffect(() => {
@@ -54,12 +54,6 @@ export default function Order() {
     if (view === 'bill') setBill(await api(`/tables/${token}/bill`));
   }, 4000, [table, token]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(''), 2500);
-    return () => clearTimeout(t);
-  }, [toast]);
-
   const itemsById = useMemo(() => new Map((menu?.items || []).map((i) => [i.id, i])), [menu]);
   const cartLines = cart
     .map((l) => ({ ...l, item: itemsById.get(l.menuItemId) }))
@@ -75,7 +69,7 @@ export default function Order() {
   const addToCart = (line) => {
     setCart((c) => [...c, { ...line, key: crypto.randomUUID?.() ?? String(Math.random()) }]);
     setPicking(null);
-    setToast(`เพิ่ม ${itemsById.get(line.menuItemId)?.name} ลงตะกร้าแล้ว`);
+    toast(`เพิ่ม ${itemsById.get(line.menuItemId)?.name} ลงตะกร้าแล้ว`);
   };
   const setQty = (key, qty) => setCart((c) => (qty <= 0 ? c.filter((l) => l.key !== key) : c.map((l) => (l.key === key ? { ...l, qty } : l))));
 
@@ -92,7 +86,7 @@ export default function Order() {
       setCart([]);
       setOrders(await api(`/tables/${token}/orders`));
       setView('orders');
-      setToast('ส่งออเดอร์เข้าครัวแล้ว');
+      toast('ส่งออเดอร์เข้าครัวแล้ว');
     } catch (e) {
       alertDialog(e.message);
       api('/menu').then(setMenu).catch(() => {});
@@ -109,7 +103,7 @@ export default function Order() {
       const r = await api(`/tables/${token}/requests`, { method: 'POST', body: { type } });
       setRequests((rs) => (rs.some((x) => x.id === r.id) ? rs : [...rs, r]));
       if (type === 'bill') setBillSent(true);
-      else setToast('เรียกพนักงานแล้ว กรุณารอสักครู่');
+      else toast('เรียกพนักงานแล้ว กรุณารอสักครู่');
     } catch (e) {
       alertDialog(e.message);
     }
@@ -301,7 +295,6 @@ export default function Order() {
       )}
 
       {picking && <ItemPicker item={picking} onClose={() => setPicking(null)} onAdd={addToCart} />}
-      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }

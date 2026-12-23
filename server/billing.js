@@ -1,5 +1,6 @@
 // What a table owes, taking its payment, clearing it, and the sales report.
 // Every function takes `db` ({ query }), so it can run inside a transaction.
+import { round2, sumMoney } from '../shared/money.js';
 import { httpError } from './pricing.js';
 
 export const TZ = 'Asia/Bangkok';
@@ -117,11 +118,11 @@ export async function currentBill(db, table, { lock = false } = {}) {
     const key = JSON.stringify([it.name, it.unit_price, it.options.map((x) => x.choice)]);
     const line = lines.get(key) ?? { name: it.name, unit_price: it.unit_price, qty: 0, options: it.options, line_total: 0 };
     line.qty += it.qty;
-    line.line_total += it.line_total;
+    line.line_total = round2(line.line_total + it.line_total);
     lines.set(key, line);
   }
   const inKitchen = orders.filter((o) => o.status !== 'served');
-  const sum = (list) => list.reduce((s, o) => s + o.total, 0);
+  const sum = (list) => sumMoney(list.map((o) => o.total));
   return {
     table_id: table.id,
     table_name: table.name,
@@ -239,7 +240,7 @@ export async function salesReport(db, { group, year, month }) {
             COUNT(*) FILTER (WHERE NOT ${THIS_VISIT})::int AS old_orders,
             ${money(`SUM(o.total) FILTER (WHERE NOT ${THIS_VISIT})`)} AS old_total
      FROM orders o JOIN tables t ON t.id = o.table_id WHERE o.bill_id IS NULL AND o.status <> 'cancelled'`);
-  const sum = (key) => buckets.reduce((total, b) => total + b[key], 0);
+  const sum = (key) => sumMoney(buckets.map((b) => b[key]));
   return {
     group, year, month, buckets, top, payments, quick,
     totals: { bills: sum('bills'), revenue: sum('revenue') },

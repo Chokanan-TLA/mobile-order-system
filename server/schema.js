@@ -112,6 +112,18 @@ export const MIGRATIONS = [
       )`,
     ],
   },
+  {
+    // Prices with satang. DOUBLE PRECISION and not NUMERIC, because NUMERIC
+    // reaches the program as text, and the version that is live would then
+    // glue amounts together instead of adding them. money.js rounds them.
+    id: '004-decimal-prices',
+    sql: [
+      'ALTER TABLE menu_items ALTER COLUMN price TYPE DOUBLE PRECISION',
+      'ALTER TABLE orders ALTER COLUMN total TYPE DOUBLE PRECISION',
+      'ALTER TABLE order_items ALTER COLUMN unit_price TYPE DOUBLE PRECISION, ALTER COLUMN line_total TYPE DOUBLE PRECISION',
+      'ALTER TABLE bills ALTER COLUMN total TYPE DOUBLE PRECISION',
+    ],
+  },
 ];
 
 const appliedMigrations = async (db) => new Set((await db.query('SELECT id FROM schema_migrations')).rows.map((r) => r.id));

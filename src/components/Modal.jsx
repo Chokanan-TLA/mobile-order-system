@@ -83,6 +83,7 @@ export default function Modal({ title, onClose, onSubmit, footer, className = ''
         aria-labelledby={titleId}
         tabIndex={-1}
         onSubmit={onSubmit}
+        noValidate={onSubmit ? true : undefined} // errors are shown under the fields
       >
         <header className="modal-head no-print">
           <h2 id={titleId}>{title}</h2>

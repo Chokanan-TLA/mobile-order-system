@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useFormErrors } from '../useFormErrors.jsx';
 import Modal from './Modal.jsx';
 
 // In-page replacements for window.confirm / alert / prompt. The browser's own
@@ -42,11 +43,12 @@ export function DialogHost() {
 function DialogBox({ dialog, close }) {
   const { kind, title, message, okText, cancelText = 'ยกเลิก', danger, defaultValue = '', placeholder, maxLength = 100 } = dialog;
   const [text, setText] = useState(defaultValue);
+  const errors = useFormErrors(kind === 'prompt' && !text.trim() ? { text: `ใส่${message}` } : {});
   const inputRef = useRef(null);
   useEffect(() => inputRef.current?.select(), []);
 
   const cancel = () => close(kind === 'confirm' ? false : kind === 'prompt' ? null : undefined);
-  const accept = () => close(kind === 'confirm' ? true : kind === 'prompt' ? text.trim() || null : undefined);
+  const accept = () => close(kind === 'confirm' ? true : kind === 'prompt' ? text.trim() : undefined);
 
   return (
     <Modal
@@ -54,11 +56,12 @@ function DialogBox({ dialog, close }) {
       backdropClass="no-print"
       title={title}
       onClose={cancel}
-      onSubmit={(e) => { e.preventDefault(); accept(); }}
+      onSubmit={(e) => { e.preventDefault(); if (errors.check(e)) accept(); }}
       footer={(
         <>
-          {kind !== 'alert' && <button type="button" className="btn ghost" onClick={cancel}>{cancelText}</button>}
-          <button className={`btn ${danger ? 'danger-solid' : 'primary'}`} data-autofocus={kind === 'prompt' ? undefined : true}>
+          {/* Pressing Enter by mistake must not delete anything. */}
+          {kind !== 'alert' && <button type="button" className="btn ghost" data-autofocus={danger} onClick={cancel}>{cancelText}</button>}
+          <button className={`btn ${danger ? 'danger-solid' : 'primary'}`} data-autofocus={kind === 'prompt' || danger ? undefined : true}>
             {okText ?? (kind === 'alert' ? 'ตกลง' : 'ยืนยัน')}
           </button>
         </>
@@ -67,7 +70,8 @@ function DialogBox({ dialog, close }) {
       {kind === 'prompt' ? (
         <label className="field">
           <span>{message}</span>
-          <input ref={inputRef} data-autofocus value={text} placeholder={placeholder} maxLength={maxLength} onChange={(e) => setText(e.target.value)} />
+          <input ref={inputRef} data-autofocus value={text} placeholder={placeholder} maxLength={maxLength} {...errors.input('text')} onChange={(e) => setText(e.target.value)} />
+          {errors.message('text')}
         </label>
       ) : (
         <p className="dialog-msg">{message}</p>

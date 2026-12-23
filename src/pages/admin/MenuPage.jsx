@@ -7,6 +7,7 @@ import Loading from '../../components/Loading.jsx';
 import MenuImage from '../../components/MenuImage.jsx';
 import SortableList from '../../components/SortableList.jsx';
 import Switch from '../../components/Switch.jsx';
+import { toast } from '../../components/Toast.jsx';
 import ItemEditor, { newItem } from './ItemEditor.jsx';
 
 const NO_CATEGORY = { id: null, name: 'ไม่มีหมวดหมู่' };
@@ -27,27 +28,32 @@ export default function MenuPage() {
   const change = (patch) => setFilter((f) => ({ ...f, ...patch }));
   const setItem = (id, patch) => setMenu((m) => ({ ...m, items: m.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) }));
 
-  // Shows the change right away and takes it back when it could not be saved.
-  const save = async (path, options) => {
+  // The page already shows the change. Takes it back when it was not saved.
+  const save = async (path, options, done, undo) => {
     try {
       await api(path, { ...options, staff: true });
+      toast(done);
     } catch (e) {
+      undo?.();
       alertDialog(e.message, { title: 'บันทึกไม่สำเร็จ' });
       reload();
     }
   };
   const setAvailable = (item, available) => {
     setItem(item.id, { available });
-    save(`/admin/items/${item.id}/available`, { method: 'PATCH', body: { available } });
+    save(`/admin/items/${item.id}/available`, { method: 'PATCH', body: { available } },
+      `${item.name}: ${available ? 'ขายอยู่' : 'หมด'}`, () => setItem(item.id, { available: !available }));
   };
   const sort = (category, sorted) => {
     const ordered = sorted.map((i, n) => ({ ...i, sort_order: n + 1 }));
-    setMenu((m) => ({ ...m, items: [...m.items.filter((i) => i.category_id !== category.id), ...ordered] }));
-    save('/admin/menu-order', { method: 'PUT', body: { ids: sorted.map((i) => i.id) } });
+    const show = (list) => setMenu((m) => ({ ...m, items: [...m.items.filter((i) => i.category_id !== category.id), ...list] }));
+    const before = items.filter((i) => i.category_id === category.id);
+    show(ordered);
+    save('/admin/menu-order', { method: 'PUT', body: { ids: sorted.map((i) => i.id) } }, 'บันทึกลำดับแล้ว', () => show(before));
   };
   const remove = async (item) => {
     if (!(await confirmDialog(`ลบเมนู "${item.name}"?`, { danger: true, okText: 'ลบเมนู' }))) return;
-    await save(`/admin/items/${item.id}`, { method: 'DELETE' });
+    await save(`/admin/items/${item.id}`, { method: 'DELETE' }, `ลบ "${item.name}" แล้ว`);
     reload();
   };
 

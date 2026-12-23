@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { base, get, post, put, sql } from './testing.js';
+import { base, get, newTable, post, put, sql } from './testing.js';
 
 const itemNamed = async (name) => (await get('/menu')).items.find((i) => i.name === name);
 
@@ -98,4 +98,47 @@ test('only pictures and web links are accepted as an item picture', async () => 
   assert.equal(await save({ image_url: 'javascript:alert(1)' }), 400);
   assert.equal(await save({ image_url: '' }), 200);
   assert.equal((await sql('SELECT id FROM images')).length, 0);
+});
+
+test('prices keep their satang, from the menu to the bill', async () => {
+  const { body: saved } = await post('/admin/items', {
+    name: 'กาแฟดริป', price: '59.50', options: [{ name: 'เพิ่มช็อต', max: 1, choices: [{ name: '1 ช็อต', price: '10.25' }, { name: 'ไม่เพิ่ม', price: '' }] }],
+  });
+  assert.equal(saved.price, 59.5);
+  assert.deepEqual(saved.options[0].choices.map((c) => c.price), [10.25, 0]);
+
+  const table = await newTable('โต๊ะสตางค์');
+  const items = [{ menuItemId: saved.id, qty: 3, choices: { 0: [0] } }];
+  const { body: order } = await post('/orders', { tableToken: table.token, items });
+  assert.equal(order.total, 209.25);
+  await post('/orders', { tableToken: table.token, items: [{ menuItemId: saved.id, qty: 1, choices: {} }] });
+  const paid = await post(`/admin/tables/${table.id}/checkout`, { method: 'cash', total: 268.75, cash_received: 300 });
+  assert.equal(paid.status, 200);
+  assert.equal(paid.body.total, 268.75);
+});
+
+test('an option group without a name or choices is refused, not dropped', async () => {
+  const item = { name: 'ชาเขียว', price: 45 };
+  for (const [group, reason] of [
+    [{ name: '', choices: [{ name: 'หวานน้อย' }] }, /ใส่ชื่อกลุ่มตัวเลือก/],
+    [{ name: 'ความหวาน', choices: [] }, /เพิ่มตัวเลือกอย่างน้อย 1 อย่าง/],
+    [{ name: 'ความหวาน', choices: [{ name: ' ' }] }, /ใส่ชื่อตัวเลือก/],
+  ]) {
+    const res = await post('/admin/items', { ...item, options: [group] });
+    assert.equal(res.status, 400);
+    assert.match(res.body.error, reason);
+  }
+  assert.equal(await itemNamed('ชาเขียว'), undefined);
+});
+
+test('two categories cannot have the same name', async () => {
+  assert.equal((await post('/admin/categories', { name: 'Dessert' })).status, 201);
+  const again = await post('/admin/categories', { name: '  dessert ' });
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /มีหมวดหมู่ "Dessert" อยู่แล้ว/);
+
+  const { body: other } = await post('/admin/categories', { name: 'Snack' });
+  assert.equal((await put(`/admin/categories/${other.id}`, { name: 'DESSERT' })).status, 409);
+  assert.equal((await put(`/admin/categories/${other.id}`, { name: 'snack' })).status, 200, 'its own name in other letters is fine');
+  assert.equal((await put(`/admin/categories/${other.id}`, { name: ' ' })).status, 400);
 });

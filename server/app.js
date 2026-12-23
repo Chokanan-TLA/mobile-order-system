@@ -7,6 +7,8 @@ import {
 } from './billing.js';
 import { billById, searchBills, voidBill } from './bills.js';
 import { deleteUnusedImages, imageById, isUploaded, saveImage } from './images.js';
+import { itemErrors } from '../shared/menuItem.js';
+import { parseMoney, sumMoney } from '../shared/money.js';
 import { promptpayPayload, promptpayIdError, parseThaiQr, withAmount, sanitizeId } from '../shared/promptpay.js';
 
 const app = express();
@@ -149,7 +151,7 @@ api.post('/orders', async (req, res) => {
       if (!m) throw httpError(400, 'ไม่พบเมนูที่เลือก');
       return priceLine(m, l);
     });
-    const total = lines.reduce((s, l) => s + l.line_total, 0);
+    const total = sumMoney(lines.map((l) => l.line_total));
 
     const { rows: [{ id: orderId }] } = await conn.query(
       `INSERT INTO orders (table_id, note, total, created_at, updated_at)
@@ -252,55 +254,74 @@ admin.get('/live', async (_req, res) => {
 admin.get('/categories', async (_req, res) => {
   res.json((await query('SELECT * FROM categories ORDER BY sort_order, id')).rows);
 });
+// Two categories with one name cannot be told apart in the menu. The table is
+// locked, so that two requests at the same moment cannot both add the name.
+async function newCategoryName(conn, body, current) {
+  const name = trimmed(body?.name).replace(/\s+/g, ' ');
+  if (!name) throw httpError(400, 'ใส่ชื่อหมวดหมู่');
+  if (name === current?.name) return name;
+  await conn.query('LOCK TABLE categories IN SHARE ROW EXCLUSIVE MODE');
+  const { rows } = await conn.query('SELECT name FROM categories WHERE lower(name) = lower($1) AND id IS DISTINCT FROM $2', [name, current?.id ?? null]);
+  if (rows[0]) throw httpError(409, `มีหมวดหมู่ "${rows[0].name}" อยู่แล้ว`);
+  return name;
+}
 admin.post('/categories', async (req, res) => {
-  const name = String(req.body?.name ?? '').trim();
-  if (!name) throw httpError(400, 'กรุณาใส่ชื่อหมวดหมู่');
-  const { rows } = await query(
-    `INSERT INTO categories (name, sort_order)
-     VALUES ($1, COALESCE($2, (SELECT MAX(sort_order) + 1 FROM categories), 1)) RETURNING *`,
-    [name, sortOrder(req.body)],
-  );
-  res.status(201).json(rows[0]);
+  const category = await tx(async (conn) => {
+    const name = await newCategoryName(conn, req.body);
+    const { rows } = await conn.query(
+      `INSERT INTO categories (name, sort_order)
+       VALUES ($1, COALESCE($2, (SELECT MAX(sort_order) + 1 FROM categories), 1)) RETURNING *`,
+      [name, sortOrder(req.body)],
+    );
+    return rows[0];
+  });
+  res.status(201).json(category);
 });
 admin.put('/categories/:id', async (req, res) => {
-  const name = String(req.body?.name ?? '').trim();
-  if (!name) throw httpError(400, 'กรุณาใส่ชื่อหมวดหมู่');
-  const { rows } = await query('UPDATE categories SET name=$1, sort_order=COALESCE($2, sort_order) WHERE id=$3 RETURNING *', [
-    name, sortOrder(req.body), id(req),
-  ]);
-  if (!rows[0]) throw httpError(404, 'ไม่พบหมวดหมู่');
-  res.json(rows[0]);
+  const category = await tx(async (conn) => {
+    const current = (await conn.query('SELECT * FROM categories WHERE id=$1', [id(req)])).rows[0];
+    if (!current) throw httpError(404, 'ไม่พบหมวดหมู่');
+    const name = await newCategoryName(conn, req.body, current);
+    const { rows } = await conn.query('UPDATE categories SET name=$1, sort_order=COALESCE($2, sort_order) WHERE id=$3 RETURNING *', [
+      name, sortOrder(req.body), current.id,
+    ]);
+    return rows[0];
+  });
+  res.json(category);
 });
 admin.delete('/categories/:id', async (req, res) => {
   await query('DELETE FROM categories WHERE id=$1', [id(req)]);
   res.json({ ok: true });
 });
 
+const trimmed = (text) => String(text ?? '').trim();
+
 function cleanItem(body = {}) {
-  const name = String(body.name ?? '').trim();
-  if (!name) throw httpError(400, 'กรุณาใส่ชื่อเมนู');
-  const image = String(body.image_url ?? '').trim();
+  const item = {
+    ...body,
+    options: (Array.isArray(body.options) ? body.options : []).map((g) => ({
+      name: trimmed(g?.name),
+      required: !!g?.required,
+      max: g?.max ?? 1,
+      choices: (Array.isArray(g?.choices) ? g.choices : []).map((c) => ({ name: trimmed(c?.name), price: c?.price })),
+    })),
+  };
+  const [problem] = Object.values(itemErrors(item));
+  if (problem) throw httpError(400, problem);
+  const image = trimmed(body.image_url);
   if (image && !isUploaded(image) && !/^https?:\/\//i.test(image)) throw httpError(400, 'ลิงก์รูปต้องขึ้นต้นด้วย https://');
-  const price = Math.round(Number(body.price));
-  if (!Number.isFinite(price) || price < 0) throw httpError(400, 'ราคาไม่ถูกต้อง');
-  const options = (Array.isArray(body.options) ? body.options : [])
-    .map((g) => ({
-      name: String(g.name ?? '').trim(),
-      required: !!g.required,
-      max: Math.max(1, Math.round(Number(g.max) || 1)),
-      choices: (Array.isArray(g.choices) ? g.choices : [])
-        .map((c) => ({ name: String(c.name ?? '').trim(), price: Math.round(Number(c.price) || 0) }))
-        .filter((c) => c.name),
-    }))
-    .filter((g) => g.name && g.choices.length);
   return {
     category_id: body.category_id ? Number(body.category_id) : null,
-    name,
+    name: trimmed(body.name),
     description: String(body.description ?? ''),
-    price,
+    price: parseMoney(body.price),
     image_url: image,
     available: body.available !== false,
-    options: JSON.stringify(options),
+    options: JSON.stringify(item.options.map((g) => ({
+      ...g,
+      max: Number(g.max),
+      choices: g.choices.map((c) => ({ ...c, price: parseMoney(c.price) || 0 })),
+    }))),
     sort_order: sortOrder(body),
   };
 }

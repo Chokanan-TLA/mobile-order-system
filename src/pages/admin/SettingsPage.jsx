@@ -6,6 +6,9 @@ import { alertDialog } from '../../components/Dialog.jsx';
 import Loading from '../../components/Loading.jsx';
 import PromptPayQR from '../../components/PromptPayQR.jsx';
 import Switch from '../../components/Switch.jsx';
+import { toast } from '../../components/Toast.jsx';
+import { useFormErrors } from '../../useFormErrors.jsx';
+import { useUnsavedWarning } from '../../useUnsavedWarning.js';
 import { parseThaiQr, promptpayIdError, promptpayPayload, sanitizeId, withAmount } from '../../../shared/promptpay.js';
 
 const SAMPLE_AMOUNT = 100;
@@ -34,19 +37,26 @@ export default function SettingsPage() {
   return <SettingsForm saved={saved} />;
 }
 
+const formOf = (settings) => ({ shop_name: settings.shop_name, ...settings.payment });
+
 function SettingsForm({ saved }) {
-  const [form, setForm] = useState({ shop_name: saved.shop_name, ...saved.payment });
+  const [stored, setStored] = useState(() => formOf(saved));
+  const [form, setForm] = useState(stored);
   const [picture, setPicture] = useState(undefined); // new data URL, null = remove, undefined = keep
   const [reading, setReading] = useState(false);
   const [readNote, setReadNote] = useState('');
   const [saving, setSaving] = useState(false);
-  const [savedAt, setSavedAt] = useState(null);
   const fileRef = useRef(null);
 
-  const set = (patch) => { setForm((f) => ({ ...f, ...patch })); setSavedAt(null); };
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const shownPicture = picture === undefined ? form.image_url : picture;
   const parsed = form.qr_payload ? parseThaiQr(form.qr_payload) : null;
   const idError = form.promptpay_id ? promptpayIdError(form.promptpay_id) : '';
+  const problems = {};
+  if (form.mode === 'id' && (idError || (form.enabled && !form.promptpay_id))) problems.promptpay_id = idError || 'ใส่เบอร์หรือเลขพร้อมเพย์ก่อนเปิดใช้';
+  if (form.mode === 'image' && form.enabled && !shownPicture) problems.picture = 'อัปโหลดรูป QR ของร้านก่อนเปิดใช้';
+  const errors = useFormErrors(problems);
+  useUnsavedWarning(picture !== undefined || JSON.stringify(form) !== JSON.stringify(stored));
 
   const choosePicture = async (file) => {
     if (!file) return;
@@ -85,6 +95,7 @@ function SettingsForm({ saved }) {
 
   const save = async (e) => {
     e.preventDefault();
+    if (!errors.check(e)) return;
     setSaving(true);
     try {
       const payment = {
@@ -96,9 +107,10 @@ function SettingsForm({ saved }) {
       };
       if (picture !== undefined) payment.qr_image = picture;
       const s = await api('/admin/settings', { method: 'PUT', body: { shop_name: form.shop_name, payment }, staff: true });
-      setForm({ shop_name: s.shop_name, ...s.payment });
+      setStored(formOf(s));
+      setForm(formOf(s));
       setPicture(undefined);
-      setSavedAt(Date.now());
+      toast('บันทึกการตั้งค่าแล้ว');
     } catch (err) {
       alertDialog(err.message, { title: 'บันทึกไม่สำเร็จ' });
     } finally {
@@ -107,7 +119,7 @@ function SettingsForm({ saved }) {
   };
 
   return (
-    <form className="settings" onSubmit={save}>
+    <form className="settings" noValidate onSubmit={save}>
       <h2>ตั้งค่าร้าน</h2>
 
       <section className="settings-card">
@@ -146,6 +158,7 @@ function SettingsForm({ saved }) {
                 </button>
                 {shownPicture && <button type="button" className="btn ghost danger" onClick={removePicture}>ลบรูป</button>}
               </div>
+              {errors.message('picture')}
               <p className="small muted">ใช้รูป QR รับเงินจากแอปธนาคาร (แคปหน้าจอ "QR รับเงิน") หรือรูปถ่ายป้าย QR ของร้าน</p>
               {parsed && <p className="small ok">✓ อ่าน QR ได้: {parsed.label} — บิลจะมี QR พร้อมยอดเงินให้อัตโนมัติ</p>}
               {!parsed && shownPicture && (
@@ -161,8 +174,8 @@ function SettingsForm({ saved }) {
         ) : (
           <label className="field">
             <span>เบอร์มือถือ / เลขบัตรประชาชน / เลขผู้เสียภาษี ที่ผูกพร้อมเพย์ไว้</span>
-            <input inputMode="numeric" value={form.promptpay_id} placeholder="เช่น 081-234-5678" onChange={(e) => set({ promptpay_id: e.target.value })} />
-            {idError && <span className="error small">{idError}</span>}
+            <input inputMode="numeric" value={form.promptpay_id} placeholder="เช่น 081-234-5678" {...errors.input('promptpay_id')} onChange={(e) => set({ promptpay_id: e.target.value })} />
+            {errors.message('promptpay_id')}
           </label>
         )}
 
@@ -196,7 +209,6 @@ function SettingsForm({ saved }) {
       </aside>
 
       <div className="row gap end settings-actions">
-        {savedAt && <span className="ok small">✓ บันทึกแล้ว</span>}
         <button className="btn primary" disabled={saving || reading}>{saving ? 'กำลังบันทึก...' : 'บันทึกการตั้งค่า'}</button>
       </div>
     </form>

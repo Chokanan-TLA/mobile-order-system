@@ -5,6 +5,7 @@ import { useSettled } from '../../useSettled.js';
 import { alertDialog } from '../../components/Dialog.jsx';
 import Icon from '../../components/Icon.jsx';
 import Loading from '../../components/Loading.jsx';
+import { toast } from '../../components/Toast.jsx';
 import BillDetail from './BillDetail.jsx';
 import SubTabs, { SALES_VIEWS } from './SubTabs.jsx';
 
@@ -41,6 +42,7 @@ export default function BillsPage() {
     setLoadingMore(false);
   };
   const onVoided = (bill) => {
+    toast(`ยกเลิกบิล ${billNumber(bill.id)} แล้ว`);
     setOpened(bill);
     setData(({ summary, ...d }) => ({
       ...d,
