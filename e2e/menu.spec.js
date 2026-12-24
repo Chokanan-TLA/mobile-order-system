@@ -1,4 +1,4 @@
-import { api, expect, newTable, openAdmin, test } from './helpers.js';
+import { api, emptyRestaurant, expect, newTable, openAdmin, test } from './helpers.js';
 
 const row = (page, name) => page.locator('.item-row').filter({ has: page.getByText(name, { exact: true }) });
 const names = (page) => page.locator('.item-row strong');
@@ -44,6 +44,15 @@ test('the switch takes an item off sale right away, also for the customer', asyn
 
   await page.goto('/admin/menu');
   await onSale.click();
+  await expect(onSale).toBeChecked();
+});
+
+test('a switch that could not be saved goes back, and says why', async ({ page }) => {
+  await openAdmin(page);
+  await page.route('**/available', (route) => route.abort());
+  const onSale = page.getByRole('switch', { name: 'เปิดขาย ข้าวผัด' });
+  await onSale.click();
+  await expect(page.getByRole('dialog', { name: 'บันทึกไม่สำเร็จ' })).toContainText('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้');
   await expect(onSale).toBeChecked();
 });
 
@@ -98,9 +107,10 @@ test('an item is moved with the arrow keys, and Esc cancels a drag', async ({ pa
 });
 
 test.describe('on a phone', () => {
-  test.use({ viewport: { width: 375, height: 700 }, hasTouch: true, isMobile: true });
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
 
   test('an item is dragged with a finger without scrolling the page', async ({ page, context, request }) => {
+    await emptyRestaurant(request); // alerts would push the rows off the screen
     const category = await newCategory(request, 'ลากด้วยนิ้ว', ['ก', 'ข', 'ค']);
     await openAdmin(page);
     await page.getByLabel('หมวดหมู่').selectOption(String(category.id));

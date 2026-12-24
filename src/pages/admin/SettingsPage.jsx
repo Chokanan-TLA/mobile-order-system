@@ -1,10 +1,13 @@
 import { useRef, useState } from 'react';
 import { api } from '../../api.js';
-import { drawScaled, loadImage } from '../../image.js';
+import { drawScaled, loadImage, shrinkLogo } from '../../image.js';
 import { useLoad } from '../../useLoad.js';
+import Button from '../../components/Button.jsx';
 import { alertDialog } from '../../components/Dialog.jsx';
+import Icon from '../../components/Icon.jsx';
 import Loading from '../../components/Loading.jsx';
 import PromptPayQR from '../../components/PromptPayQR.jsx';
+import Skeleton from '../../components/Skeleton.jsx';
 import Switch from '../../components/Switch.jsx';
 import { toast } from '../../components/Toast.jsx';
 import { useFormErrors } from '../../useFormErrors.jsx';
@@ -33,22 +36,26 @@ async function readQrPicture(file) {
 
 export default function SettingsPage() {
   const { data: saved, error, reload } = useLoad('/admin/settings');
-  if (!saved) return <Loading error={error} onRetry={reload} />;
+  if (!saved) return <><h2>ตั้งค่าร้าน</h2><Loading error={error} onRetry={reload}><Skeleton height={230} /><Skeleton height={420} /></Loading></>;
   return <SettingsForm saved={saved} />;
 }
 
-const formOf = (settings) => ({ shop_name: settings.shop_name, ...settings.payment });
+const formOf = (settings) => ({ shop_name: settings.shop_name, logo_url: settings.logo_url, ...settings.payment });
 
 function SettingsForm({ saved }) {
   const [stored, setStored] = useState(() => formOf(saved));
   const [form, setForm] = useState(stored);
-  const [picture, setPicture] = useState(undefined); // new data URL, null = remove, undefined = keep
+  // New pictures: a data: URL, null = remove it, undefined = keep what is there.
+  const [logo, setLogo] = useState(undefined);
+  const [picture, setPicture] = useState(undefined); // the shop's own QR
   const [reading, setReading] = useState(false);
   const [readNote, setReadNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const logoRef = useRef(null);
   const fileRef = useRef(null);
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const shownLogo = logo === undefined ? form.logo_url : logo;
   const shownPicture = picture === undefined ? form.image_url : picture;
   const parsed = form.qr_payload ? parseThaiQr(form.qr_payload) : null;
   const idError = form.promptpay_id ? promptpayIdError(form.promptpay_id) : '';
@@ -56,8 +63,14 @@ function SettingsForm({ saved }) {
   if (form.mode === 'id' && (idError || (form.enabled && !form.promptpay_id))) problems.promptpay_id = idError || 'ใส่เบอร์หรือเลขพร้อมเพย์ก่อนเปิดใช้';
   if (form.mode === 'image' && form.enabled && !shownPicture) problems.picture = 'อัปโหลดรูป QR ของร้านก่อนเปิดใช้';
   const errors = useFormErrors(problems);
-  useUnsavedWarning(picture !== undefined || JSON.stringify(form) !== JSON.stringify(stored));
+  useUnsavedWarning(logo !== undefined || picture !== undefined || JSON.stringify(form) !== JSON.stringify(stored));
 
+  const chooseLogo = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = ''; // the same file can be picked again
+    if (!file) return;
+    try { setLogo(await shrinkLogo(file)); } catch (err) { alertDialog(err.message); }
+  };
   const choosePicture = async (file) => {
     if (!file) return;
     setReading(true);
@@ -107,9 +120,10 @@ function SettingsForm({ saved }) {
         qr_payload: form.qr_payload,
       };
       if (picture !== undefined) payment.qr_image = picture;
-      const s = await api('/admin/settings', { method: 'PUT', body: { shop_name: form.shop_name, payment }, staff: true });
+      const s = await api('/admin/settings', { method: 'PUT', body: { shop_name: form.shop_name, logo, payment }, staff: true });
       setStored(formOf(s));
       setForm(formOf(s));
+      setLogo(undefined);
       setPicture(undefined);
       toast('บันทึกการตั้งค่าแล้ว');
     } catch (err) {
@@ -123,15 +137,28 @@ function SettingsForm({ saved }) {
     <form className="settings" noValidate onSubmit={save}>
       <h2>ตั้งค่าร้าน</h2>
 
-      <section className="settings-card">
+      <section className="card settings-card">
         <h3>ข้อมูลร้าน</h3>
         <label className="field">
-          <span>ชื่อร้าน (แสดงบนหัวบิล)</span>
+          <span>ชื่อร้าน (แสดงบนหน้าสั่งอาหารของลูกค้าและหัวบิล)</span>
           <input value={form.shop_name} maxLength={80} placeholder="เช่น ร้านอร่อยดี" onChange={(e) => set({ shop_name: e.target.value })} />
         </label>
+        <div className="settings-grid" role="group" aria-label="โลโก้ร้าน">
+          <div className="upload-box logo-box">
+            {shownLogo ? <img src={shownLogo} alt="โลโก้ร้าน" /> : <span className="muted"><Icon name="store" size={32} /></span>}
+          </div>
+          <div className="settings-col">
+            <input ref={logoRef} type="file" accept="image/*" hidden onChange={chooseLogo} />
+            <div className="row gap wrap">
+              <Button icon="upload" onClick={() => logoRef.current.click()}>{shownLogo ? 'เปลี่ยนโลโก้' : 'เลือกรูปโลโก้'}</Button>
+              {shownLogo && <Button kind="ghost" icon="trash" onClick={() => setLogo(null)}>ลบโลโก้</Button>}
+            </div>
+            <p className="small muted">แสดงข้างชื่อร้านบนหน้าสั่งอาหาร ใช้รูปสี่เหลี่ยมจัตุรัสจะสวยที่สุด</p>
+          </div>
+        </div>
       </section>
 
-      <section className="settings-card">
+      <section className="card settings-card">
         <div className="row between wrap gap">
           <h3>รับชำระเงินด้วยพร้อมเพย์</h3>
           <Switch checked={form.enabled} onChange={(enabled) => set({ enabled })} label="รับชำระเงินด้วยพร้อมเพย์" on="แสดง QR ในบิล" off="ปิดอยู่" />
@@ -147,21 +174,19 @@ function SettingsForm({ saved }) {
         </div>
 
         {form.mode === 'image' ? (
-          <div className="settings-grid">
+          <div className="settings-grid settings-qr">
             <div className="upload-box">
               {shownPicture ? <img src={shownPicture} alt="QR พร้อมเพย์ของร้าน" /> : <div className="muted small center">ยังไม่มีรูป</div>}
             </div>
             <div className="settings-col">
               <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => choosePicture(e.target.files?.[0])} />
               <div className="row gap wrap">
-                <button type="button" className="btn ghost" disabled={reading} onClick={() => fileRef.current?.click()}>
-                  {reading ? 'กำลังอ่าน QR...' : shownPicture ? 'เปลี่ยนรูป' : 'เลือกรูป QR'}
-                </button>
-                {shownPicture && <button type="button" className="btn ghost danger" onClick={removePicture}>ลบรูป</button>}
+                <Button icon="upload" loading={reading} onClick={() => fileRef.current?.click()}>{shownPicture ? 'เปลี่ยนรูป' : 'เลือกรูป QR'}</Button>
+                {shownPicture && <Button kind="ghost" icon="trash" onClick={removePicture}>ลบรูป</Button>}
               </div>
               {errors.message('picture')}
               <p className="small muted">ใช้รูป QR รับเงินจากแอปธนาคาร (แคปหน้าจอ "QR รับเงิน") หรือรูปถ่ายป้าย QR ของร้าน</p>
-              {parsed && <p className="small ok">✓ อ่าน QR ได้: {parsed.label} — บิลจะมี QR พร้อมยอดเงินให้อัตโนมัติ</p>}
+              {parsed && <p className="small ok">อ่าน QR ได้: {parsed.label} บิลจะมี QR พร้อมยอดเงินให้อัตโนมัติ</p>}
               {!parsed && shownPicture && (
                 <p className="small warn-text">
                   {readNote === 'not-thai-qr'
@@ -186,12 +211,12 @@ function SettingsForm({ saved }) {
         </label>
 
         <p className="note-box small">
-          ระบบยังตรวจสอบเงินเข้าเองไม่ได้ เมื่อลูกค้าโอนแล้ว ให้พนักงานดูยอดเงินเข้าในแอปธนาคาร แล้วกด "รับโอน/พร้อมเพย์"
-          ในหน้าเช็คบิล ระบบจึงจะบันทึกยอดขายและเคลียร์โต๊ะ
+          ระบบยังตรวจสอบเงินเข้าเองไม่ได้ เมื่อลูกค้าโอนแล้ว ให้พนักงานดูยอดเงินเข้าในแอปธนาคาร แล้วเลือก "พร้อมเพย์ / โอน"
+          และกดยืนยันในหน้าเช็คบิล ระบบจึงจะบันทึกยอดขายและเคลียร์โต๊ะ
         </p>
       </section>
 
-      <aside className="settings-card settings-preview">
+      <aside className="card settings-card settings-preview">
         <h3>ตัวอย่างบนบิล</h3>
         <div className="sample-bill">
           <div className="receipt-shop">{form.shop_name || 'ชื่อร้านของคุณ'}</div>
@@ -210,7 +235,7 @@ function SettingsForm({ saved }) {
       </aside>
 
       <div className="row gap end settings-actions">
-        <button className="btn primary" disabled={saving || reading}>{saving ? 'กำลังบันทึก...' : 'บันทึกการตั้งค่า'}</button>
+        <Button kind="primary" type="submit" disabled={reading} loading={saving}>บันทึกการตั้งค่า</Button>
       </div>
     </form>
   );

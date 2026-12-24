@@ -1,15 +1,15 @@
-import Icon from './Icon.jsx';
+import Button from './Button.jsx';
 
 // Turns the alert sound of a screen on and off; `sound` is from useAlertSound.
-export default function SoundButton({ sound, className = '' }) {
+export default function SoundButton({ sound, onlyIcon = false }) {
   const label = !sound.on ? 'เสียงปิดอยู่' : sound.waiting ? 'แตะเพื่อเปิดเสียง' : 'เสียงเปิดอยู่';
   return (
-    <button
-      type="button" className={`btn ghost sound-btn ${sound.waiting ? 'waiting' : ''} ${className}`}
+    <Button
+      kind="ghost" icon={sound.on ? 'bell' : 'muted'} className={`sound-btn ${onlyIcon ? 'only-icon' : ''} ${sound.waiting ? 'waiting' : ''}`}
       aria-pressed={sound.on && !sound.waiting} aria-label={`เสียงเตือน: ${label}`} title={`เสียงเตือน: ${label}`}
       onClick={sound.toggle}
     >
-      <Icon name={sound.on ? 'sound' : 'muted'} /><span className="desktop-text">{label}</span>
-    </button>
+      {!onlyIcon && <span className="desktop-text">{label}</span>}
+    </Button>
   );
 }

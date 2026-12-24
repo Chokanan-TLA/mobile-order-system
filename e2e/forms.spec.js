@@ -7,8 +7,8 @@ const save = (page) => page.getByRole('dialog').getByRole('button', { name: 'บ
 
 test('a new item says under each field what is missing, and nothing is dropped silently', async ({ page }) => {
   await openTab(page, 'เมนู');
-  await page.getByRole('button', { name: '+ เพิ่มเมนู' }).click();
-  await page.getByRole('button', { name: '+ เพิ่มกลุ่มตัวเลือก' }).click();
+  await page.getByRole('button', { name: 'เพิ่มเมนู' }).click();
+  await page.getByRole('button', { name: 'เพิ่มกลุ่มตัวเลือก' }).click();
   await save(page);
 
   await expect(page.locator('.field-error')).toHaveText(['ใส่ชื่อเมนู', 'ใส่ราคา', 'ใส่ชื่อกลุ่มตัวเลือก หรือลบกลุ่มนี้', 'ใส่ชื่อตัวเลือก หรือลบแถวนี้']);
@@ -56,10 +56,10 @@ test('unsaved changes are not lost by closing the window or leaving the page', a
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   await openTab(page, 'ตั้งค่า');
-  await page.getByLabel('ชื่อร้าน (แสดงบนหัวบิล)').fill('ร้านทดสอบ');
+  await page.getByLabel('ชื่อร้าน (').fill('ร้านทดสอบ');
   await page.getByRole('link', { name: 'หมวดหมู่' }).click();
   await question.getByRole('button', { name: 'แก้ไขต่อ' }).click();
-  await expect(page.getByLabel('ชื่อร้าน (แสดงบนหัวบิล)')).toHaveValue('ร้านทดสอบ');
+  await expect(page.getByLabel('ชื่อร้าน (')).toHaveValue('ร้านทดสอบ');
   await page.getByRole('link', { name: 'หมวดหมู่' }).click();
   await question.getByRole('button', { name: 'ออกโดยไม่บันทึก' }).click();
   await expect(page.getByRole('heading', { name: 'หมวดหมู่' })).toBeVisible();

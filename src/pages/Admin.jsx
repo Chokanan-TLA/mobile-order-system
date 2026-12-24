@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, ScrollRestoration, useLocation, useOutletContext } from 'react-router-dom';
 import { useAlertSound } from '../sound.js';
+import Button from '../components/Button.jsx';
+import HomeScreenApp from '../components/HomeScreenApp.jsx';
 import Icon from '../components/Icon.jsx';
 import SoundButton from '../components/SoundButton.jsx';
 import StaffGate from '../components/StaffGate.jsx';
@@ -11,17 +13,21 @@ import { useLive } from './admin/useLive.js';
 // address (also the icon's name), label
 const TABS = [['menu', 'เมนู'], ['categories', 'หมวดหมู่'], ['tables', 'โต๊ะ'], ['sales', 'ยอดขาย'], ['settings', 'ตั้งค่า']];
 
+// Where a page was scrolled to is remembered per visit. A page that is opened by
+// its address is always the first visit, so there the address counts.
+const visit = (location) => (location.key === 'default' ? location.pathname : location.key);
+
 // What the layout shares with its pages:
 // { tables, requests, reload(), acknowledge({ requests, orders }), openBill(table) }
 export const useAdmin = useOutletContext;
 
 export default function Admin() {
-  return <StaffGate title="หลังร้าน (Admin)">{({ logout }) => <Layout logout={logout} />}</StaffGate>;
+  return <StaffGate title="หลังร้าน (Admin)">{(gate) => <Layout {...gate} />}</StaffGate>;
 }
 
-function Layout({ logout }) {
+function Layout({ logout, expired }) {
   const sound = useAlertSound('admin');
-  const { tables, requests, orders, offline, reload, acknowledge } = useLive({ announce: sound.announce, onSignedOut: logout });
+  const { tables, requests, orders, error, reload, acknowledge } = useLive({ announce: sound.announce, onSignedOut: expired });
   const [billFor, setBillFor] = useState(null); // the table whose bill is open
   const tablesCalling = new Set(requests.map((r) => r.table_id)).size;
 
@@ -35,6 +41,7 @@ function Layout({ logout }) {
 
   return (
     <div className="admin">
+      <HomeScreenApp name="admin" />
       <header className="admin-header no-print">
         <div className="admin-bar">
           <h1>หลังร้าน</h1>
@@ -48,16 +55,14 @@ function Layout({ logout }) {
             ))}
           </nav>
           <div className="row gap">
-            <SoundButton sound={sound} className="only-icon" />
+            <SoundButton sound={sound} onlyIcon />
             <Link className="btn ghost" to="/kitchen" aria-label="จอครัว">
               <Icon name="kitchen" /><span className="desktop-text">จอครัว</span>
             </Link>
-            <button className="btn ghost" aria-label="ออกจากระบบ" onClick={logout}>
-              <Icon name="logout" /><span className="desktop-text">ออกจากระบบ</span>
-            </button>
+            <Button kind="ghost" icon="logout" aria-label="ออกจากระบบ" onClick={logout}><span className="desktop-text">ออกจากระบบ</span></Button>
           </div>
         </div>
-        {offline && <div className="offline" role="alert">เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กำลังลองใหม่...</div>}
+        {error && <div className="offline" role="alert">เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กำลังลองใหม่...</div>}
         <AlertBar
           requests={requests}
           orders={orders}
@@ -69,7 +74,7 @@ function Layout({ logout }) {
         <Outlet context={{ tables, requests, reload, acknowledge, openBill: setBillFor }} />
       </main>
       {billFor && <BillModal table={billFor} onClose={() => setBillFor(null)} onPaid={() => { setBillFor(null); reload(); }} />}
-      <ScrollRestoration />
+      <ScrollRestoration getKey={visit} />
     </div>
   );
 }

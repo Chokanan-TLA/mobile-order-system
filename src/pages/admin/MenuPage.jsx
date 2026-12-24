@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { api, baht } from '../../api.js';
 import { useLoad } from '../../useLoad.js';
+import Button from '../../components/Button.jsx';
 import { alertDialog, confirmDialog } from '../../components/Dialog.jsx';
 import Icon from '../../components/Icon.jsx';
 import Loading from '../../components/Loading.jsx';
 import MenuImage from '../../components/MenuImage.jsx';
+import Skeleton from '../../components/Skeleton.jsx';
 import SortableList from '../../components/SortableList.jsx';
 import Switch from '../../components/Switch.jsx';
 import { toast } from '../../components/Toast.jsx';
@@ -22,7 +24,7 @@ export default function MenuPage() {
   const { data: menu, setData: setMenu, error, reload } = useLoad('/menu');
   const [filter, setFilter] = useState(NO_FILTER);
   const [editing, setEditing] = useState(null);
-  if (!menu) return <Loading error={error} onRetry={reload} />;
+  if (!menu) return <><h2>เมนูทั้งหมด</h2><Loading error={error} onRetry={reload}><Skeleton className="item-list" count={7} height={74} /></Loading></>;
 
   const { categories, items } = menu;
   const change = (patch) => setFilter((f) => ({ ...f, ...patch }));
@@ -69,7 +71,7 @@ export default function MenuPage() {
     <>
       <div className="page-head">
         <h2>เมนูทั้งหมด ({items.length})</h2>
-        <button className="btn primary" onClick={() => setEditing(newItem(filter.category === 'all' ? categories[0]?.id : filter.category))}>+ เพิ่มเมนู</button>
+        <Button kind="primary" icon="plus" onClick={() => setEditing(newItem(filter.category === 'all' ? categories[0]?.id : filter.category))}>เพิ่มเมนู</Button>
       </div>
       <div className="toolbar">
         <label className="search">
@@ -88,7 +90,7 @@ export default function MenuPage() {
         </select>
       </div>
 
-      <p className="muted small sort-hint">
+      <p className="muted small">
         {canSort ? 'ลากปุ่มจุดหน้าเมนูเพื่อเรียงลำดับ ลูกค้าจะเห็นตามลำดับนี้' : 'ล้างคำค้นหาและสถานะก่อน จึงจะลากเรียงลำดับได้'}
       </p>
 
@@ -100,11 +102,11 @@ export default function MenuPage() {
             className="item-list"
             items={list}
             onSort={canSort && list.length > 1 ? (sorted) => sort(category, sorted) : null}
-            rowClass={(i) => `item-row ${i.available ? '' : 'sold-out'}`}
+            rowClass={(i) => `card item-row ${i.available ? '' : 'sold-out'}`}
             renderItem={(item, handle) => (
               <>
                 {handle && <button type="button" className="drag-handle" {...handle}><Icon name="drag" size={22} /></button>}
-                <MenuImage className="item-img" src={item.image_url} name={item.name} />
+                <MenuImage src={item.image_url} />
                 <div className="item-text">
                   <strong className="one-line" title={item.name}>{item.name}</strong>
                   {item.description && <div className="muted small one-line" title={item.description}>{item.description}</div>}
@@ -113,8 +115,8 @@ export default function MenuPage() {
                 <span className="item-price">{baht(item.price)}</span>
                 <div className="item-controls">
                   <Switch checked={item.available} onChange={(on) => setAvailable(item, on)} label={`เปิดขาย ${item.name}`} on="ขายอยู่" off="หมด" />
-                  <button className="btn ghost small" aria-label={`แก้ไข ${item.name}`} onClick={() => setEditing(structuredClone(item))}>แก้ไข</button>
-                  <button className="btn ghost small danger" aria-label={`ลบ ${item.name}`} onClick={() => remove(item)}>ลบ</button>
+                  <Button icon="edit" className="small" aria-label={`แก้ไข ${item.name}`} onClick={() => setEditing(structuredClone(item))}>แก้ไข</Button>
+                  <Button kind="ghost" icon="trash" className="small" aria-label={`ลบ ${item.name}`} onClick={() => remove(item)}>ลบ</Button>
                 </div>
               </>
             )}
@@ -124,7 +126,7 @@ export default function MenuPage() {
       {filtered && shown === 0 && (
         <div className="empty">
           <p className="muted">ไม่พบเมนูที่ตรงกับที่ค้นหา</p>
-          <button className="btn ghost" onClick={() => setFilter(NO_FILTER)}>ล้างตัวกรอง</button>
+          <Button onClick={() => setFilter(NO_FILTER)}>ล้างตัวกรอง</Button>
         </div>
       )}
       {editing && <ItemEditor item={editing} cats={categories} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}

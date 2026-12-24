@@ -1,4 +1,4 @@
-import { api, expect, newTable, openAdmin, pageOverflow, test } from './helpers.js';
+import { api, expect, newTable, openAdmin, pageOverflow, picture, test } from './helpers.js';
 
 const itemOf = async (request, name) => (await api(request, 'GET', '/menu')).items.find((i) => i.name === name);
 
@@ -60,14 +60,8 @@ test('editing an item shows its display order and saving keeps it', async ({ pag
 test('a photo from this device is made smaller, saved and shown to customers', async ({ page, request }) => {
   const table = await newTable(request, 'โต๊ะดูรูป');
   const editor = await openEditor(page, 'ข้าวผัด');
-  const photo = await page.evaluate(() => {
-    const canvas = Object.assign(document.createElement('canvas'), { width: 3000, height: 2000 });
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#c2410c';
-    ctx.fillRect(0, 0, 3000, 2000);
-    return canvas.toDataURL('image/png').split(',')[1];
-  });
-  await editor.locator('input[type=file]').setInputFiles({ name: 'ข้าวผัด.png', mimeType: 'image/png', buffer: Buffer.from(photo, 'base64') });
+  const photo = await picture(page, 'ข้าวผัด.png', 3000, 2000);
+  await editor.locator('input[type=file]').setInputFiles(photo);
   await expect(editor.getByRole('img', { name: 'ตัวอย่างรูปเมนู' })).toBeVisible();
   await editor.getByRole('button', { name: 'บันทึก' }).click();
   await expect(editor).toBeHidden();
@@ -75,13 +69,13 @@ test('a photo from this device is made smaller, saved and shown to customers', a
   const { image_url: url } = await itemOf(request, 'ข้าวผัด');
   expect(url).toMatch(/^\/api\/images\//);
   await page.goto(`/t/${table.token}`);
-  const picture = page.locator('.menu-card').filter({ hasText: 'ข้าวผัด' }).locator('img');
-  await expect(picture).toHaveAttribute('src', url);
-  await expect.poll(() => picture.evaluate((img) => [img.naturalWidth, img.naturalHeight])).toEqual([1000, 667]);
+  const shown = page.locator('.menu-card').filter({ hasText: 'ข้าวผัด' }).locator('img');
+  await expect(shown).toHaveAttribute('src', url);
+  await expect.poll(() => shown.evaluate((img) => [img.naturalWidth, img.naturalHeight])).toEqual([1000, 667]);
 
   // A link still works, and takes the place of the photo.
   const link = 'https://pictures.test/fried-rice.png';
-  await page.route(link, (route) => route.fulfill({ contentType: 'image/png', body: Buffer.from(photo, 'base64') }));
+  await page.route(link, (route) => route.fulfill({ contentType: 'image/png', body: photo.buffer }));
   const again = await openEditor(page, 'ข้าวผัด');
   await again.getByLabel('หรือใส่ลิงก์รูป (URL)').fill(link);
   await expect(again.getByRole('img', { name: 'ตัวอย่างรูปเมนู' })).toHaveAttribute('src', link);

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { baht } from '../../api.js';
+import Button from '../../components/Button.jsx';
 import Modal from '../../components/Modal.jsx';
 import { parseMoney, round2 } from '../../../shared/money.js';
 
@@ -18,12 +19,12 @@ export default function CashDialog({ total, saving, onClose, onConfirm }) {
 
   return (
     <Modal
-      className="cash" backdropClass="no-print" title="รับเงินสด" onClose={onClose}
+      size="sm" className="cash" backdropClass="no-print" title="รับเงินสด" onClose={onClose}
       onSubmit={(e) => { e.preventDefault(); if (enough && !saving) onConfirm(received); }}
       footer={(
         <>
-          <button type="button" className="btn ghost" onClick={onClose}>ย้อนกลับ</button>
-          <button className="btn primary" disabled={!enough || saving}>{saving ? 'กำลังบันทึก...' : 'ยืนยันรับเงิน'}</button>
+          <Button onClick={onClose}>ย้อนกลับ</Button>
+          <Button kind="primary" type="submit" disabled={!enough} loading={saving}>ยืนยันรับเงิน</Button>
         </>
       )}
     >
@@ -33,9 +34,9 @@ export default function CashDialog({ total, saving, onClose, onConfirm }) {
         <input inputMode="decimal" autoComplete="off" placeholder="0" value={text} data-autofocus={hasKeyboard() || undefined} onChange={(e) => setText(e.target.value)} />
       </label>
       <div className="cash-notes">
-        {NOTES.map((note) => <button key={note} type="button" className="btn ghost" onClick={() => add(note)}>+{note.toLocaleString('th-TH')}</button>)}
-        <button type="button" className="btn ghost" onClick={() => setText(String(total))}>พอดี</button>
-        <button type="button" className="btn ghost" disabled={!text} onClick={() => setText('')}>ล้าง</button>
+        {NOTES.map((note) => <Button key={note} onClick={() => add(note)}>+{note.toLocaleString('th-TH')}</Button>)}
+        <Button onClick={() => setText(String(total))}>พอดี</Button>
+        <Button kind="ghost" disabled={!text} onClick={() => setText('')}>ล้าง</Button>
       </div>
       <output className={`cash-change ${enough ? 'enough' : ''}`}>
         {enough && <>เงินทอน <strong>{baht(change)}</strong></>}

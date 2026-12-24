@@ -2,9 +2,11 @@ import { useRef, useState } from 'react';
 import { api, baht, billNumber, dateTime, METHOD_LABEL, thaiDay } from '../../api.js';
 import { useLoad } from '../../useLoad.js';
 import { useSettled } from '../../useSettled.js';
+import Button from '../../components/Button.jsx';
 import { alertDialog } from '../../components/Dialog.jsx';
 import Icon from '../../components/Icon.jsx';
 import Loading from '../../components/Loading.jsx';
+import Skeleton from '../../components/Skeleton.jsx';
 import { toast } from '../../components/Toast.jsx';
 import BillDetail from './BillDetail.jsx';
 import SubTabs, { SALES_VIEWS } from './SubTabs.jsx';
@@ -67,13 +69,13 @@ export default function BillsPage() {
           <input type="date" aria-label="ถึงวันที่" value={period.to} min={period.from || undefined} onChange={(e) => setPeriod((p) => ({ ...p, to: e.target.value }))} />
         </div>
       </div>
-      <div className="filter-chips" role="group" aria-label="ช่วงเวลา">
+      <div className="chips" role="group" aria-label="ช่วงเวลา">
         {PERIODS.map(([label, days]) => (
           <button key={label} aria-pressed={JSON.stringify(days()) === JSON.stringify(period)} onClick={() => setPeriod(days())}>{label}</button>
         ))}
       </div>
 
-      {(!data || error) && <Loading error={error} onRetry={reload} />}
+      {(!data || error) && <Loading error={error} onRetry={reload}><Skeleton className="bill-list" count={6} height={60} /></Loading>}
       {data && !error && (
         <div className={loading ? 'refreshing' : ''}>
           <p className="bill-summary muted" role="status">
@@ -86,18 +88,18 @@ export default function BillsPage() {
           <ul className="plain bill-list">
             {data.bills.map((b) => (
               <li key={b.id}>
-                <button className={`bill-row ${b.voided_at ? 'voided' : ''}`} onClick={() => setOpened(b)}>
+                <button className={`card bill-row ${b.voided_at ? 'voided' : ''}`} onClick={() => setOpened(b)}>
                   <strong className="bill-no">{billNumber(b.id)}</strong>
                   <span className="bill-table one-line">{b.table_name}</span>
                   <span className="bill-meta muted small">{dateTime(b.paid_at)} · {METHOD_LABEL[b.payment_method] ?? b.payment_method}</span>
-                  <span className="bill-state">{b.voided_at && <span className="state-badge void">ยกเลิกแล้ว</span>}</span>
+                  <span className="bill-state">{b.voided_at && <span className="tag void">ยกเลิกแล้ว</span>}</span>
                   <strong className="bill-amount">{baht(b.total)}</strong>
                 </button>
               </li>
             ))}
           </ul>
           {data.bills.length < data.summary.count && (
-            <div className="center"><button className="btn ghost" disabled={loadingMore} onClick={loadMore}>{loadingMore ? 'กำลังโหลด...' : 'โหลดเพิ่ม'}</button></div>
+            <div className="center"><Button loading={loadingMore} onClick={loadMore}>โหลดเพิ่ม</Button></div>
           )}
         </div>
       )}

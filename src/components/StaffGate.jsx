@@ -1,41 +1,46 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api, getPin, setPin } from '../api.js';
+import Button from './Button.jsx';
 
-// Asks for the staff PIN once per device and remembers it.
+// Asks for the staff PIN once per device and remembers it. The page behind it
+// opens right away with a remembered PIN: the server checks the PIN with every
+// request, and the page calls `expired` when it is no longer the right one.
 export default function StaffGate({ title, children }) {
-  const [ok, setOk] = useState(null);
+  const [signedIn, setSignedIn] = useState(() => Boolean(getPin()));
   const [pin, setPinInput] = useState('');
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
 
-  const signIn = async (staffPin) => {
-    setPin(staffPin);
+  const signOut = (why) => {
+    setPin('');
+    setPinInput('');
+    setError(why);
+    setSignedIn(false);
+  };
+  if (signedIn) return children({ logout: () => signOut(''), expired: () => signOut('PIN นี้ใช้ไม่ได้แล้ว กรุณาใส่ PIN ใหม่') });
+
+  const signIn = async (e) => {
+    e.preventDefault();
+    setChecking(true);
+    setPin(pin);
     try {
       await api('/staff/login', { method: 'POST', staff: true });
-      setOk(true);
-      setError('');
-    } catch (e) {
-      if (e.status === 401) setPin(''); // a bad connection does not sign this device out
-      setError(e.message);
-      setOk(false);
+      setSignedIn(true);
+    } catch (err) {
+      setPin('');
+      setError(err.message);
     }
+    setChecking(false);
   };
-
-  useEffect(() => {
-    if (getPin()) signIn(getPin());
-    else setOk(false);
-  }, []);
-
-  if (ok === null) return <div className="center-msg"><div className="spinner" /></div>;
-  if (ok) return children({ logout: () => { setPin(''); setOk(false); } });
 
   return (
     <div className="center-msg">
-      <form className="pin-box" onSubmit={(e) => { e.preventDefault(); signIn(pin); }}>
+      <form className="pin-box" onSubmit={signIn}>
         <h2>{title}</h2>
         <p className="muted">ใส่ PIN พนักงาน</p>
         <input type="password" inputMode="numeric" aria-label="PIN พนักงาน" autoFocus value={pin} onChange={(e) => setPinInput(e.target.value)} />
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="btn primary block">เข้าสู่ระบบ</button>
+        <Button kind="primary" type="submit" className="block" loading={checking}>เข้าสู่ระบบ</Button>
       </form>
     </div>
   );
