@@ -6,6 +6,7 @@ import Order from './pages/Order.jsx';
 import Kitchen from './pages/Kitchen.jsx';
 import Admin from './pages/Admin.jsx';
 import { SetPassword, Setup } from './pages/Account.jsx';
+import Platform from './pages/Platform.jsx';
 import MenuPage from './pages/admin/MenuPage.jsx';
 import CategoriesPage from './pages/admin/CategoriesPage.jsx';
 import TablesPage from './pages/admin/TablesPage.jsx';
@@ -21,11 +22,12 @@ import './styles.css';
 
 const router = createBrowserRouter([
   { path: '/t/:token', element: <Order /> },
-  { path: '/kitchen', element: <Kitchen /> },
+  { path: '/s/:slug/kitchen', element: <Kitchen /> },
+  { path: '/platform', element: <Platform /> },
   { path: '/setup', element: <Setup /> },
   { path: '/set-password', element: <SetPassword /> },
   {
-    path: '/admin',
+    path: '/s/:slug/admin',
     element: <Admin />,
     children: [
       { path: 'menu', element: <MenuPage /> },
@@ -41,6 +43,9 @@ const router = createBrowserRouter([
       { path: '*', element: null },
     ],
   },
+  // These go on to the shop of who is signed in (ShopGate.jsx).
+  { path: '/kitchen', element: <Kitchen /> },
+  { path: '/admin/*', element: <Admin /> },
   { path: '*', element: <Home /> },
 ]);
 

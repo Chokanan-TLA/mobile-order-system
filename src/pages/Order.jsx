@@ -33,6 +33,17 @@ export default function Order() {
 
   const loaded = menu.data && live.data;
   const closed = live.error?.status === 404; // staff closed the table or gave it a new QR
+  // The shop is suspended (423, see app.js). This page goes on by itself afterwards.
+  const pause = [live.error, menu.error].find((e) => e?.status === 423);
+  if (pause) {
+    return (
+      <div className="center-msg" role="alert">
+        <span className="logo"><Icon name="store" size={24} /></span>
+        <h2>ขออภัยในความไม่สะดวก</h2>
+        <p>{pause.message}</p>
+      </div>
+    );
+  }
   if (closed || (!loaded && (live.error || menu.error))) {
     return (
       <div className="center-msg" role="alert">

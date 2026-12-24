@@ -47,7 +47,7 @@ test('the bill history finds bills by number, table, dish and day', async () => 
 test('the history comes in pages, but its totals cover everything', async () => {
   const table = await newTable('โต๊ะหลายบิล');
   await sql(
-    `INSERT INTO bills (table_id, table_name, order_count, total, opened_at) SELECT $1, 'หลายบิล', 1, 10, now() FROM generate_series(1, 45)`,
+    `INSERT INTO bills (shop_id, table_id, table_name, order_count, total, opened_at) SELECT 1, $1, 'หลายบิล', 1, 10, now() FROM generate_series(1, 45)`,
     [table.id],
   );
   const first = await search({ q: 'หลายบิล' });

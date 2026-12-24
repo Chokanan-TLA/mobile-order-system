@@ -89,7 +89,7 @@ const OPEN = ['session', 'sign-in', 'pin', 'shared-pin', 'sign-out', 'setup', 'l
 test('every address for staff is in the list of rights', () => {
   const addresses = Object.entries(routers).flatMap(([start, router]) => router.stack.filter((l) => l.route)
     .flatMap(({ route }) => Object.keys(route.methods).map((m) => `${m.toUpperCase()} ${start}${route.path}`)));
-  const forStaff = addresses.filter((a) => / \/(admin|staff|kitchen)\b|\/status$/.test(a) && !OPEN.includes(a.split(' ')[1]));
+  const forStaff = addresses.filter((a) => !a.includes(' /platform') && / \/(admin|staff|kitchen)\b|\/status$/.test(a) && !OPEN.includes(a.split(' ')[1]));
   assert.deepEqual(Object.keys(RIGHTS).sort(), forStaff.sort());
 });
 

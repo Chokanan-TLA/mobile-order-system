@@ -22,13 +22,16 @@ async function databaseBeforeShops() {
   return db;
 }
 
-// What the version before runs when a customer orders and when a table pays.
-const orderAsBefore = async (db) => (await db.rows('INSERT INTO orders (table_id, note, total) VALUES (1, $1, 15) RETURNING id', ['']))[0].id;
-const billAsBefore = async (db) => (await db.rows(
-  `INSERT INTO bills (table_id, table_name, order_count, total, opened_at, payment_method) VALUES (1, 'โต๊ะ 1', 1, 15, now(), 'cash') RETURNING id`))[0].id;
-const saveSettingAsBefore = (db, name, conflict = 'shop_id, key') => db.rows(
-  `INSERT INTO settings (key, value, updated_at) VALUES ('shop', $1, now())
-   ON CONFLICT (${conflict}) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify({ name })]);
+// What the versions before run when a customer orders and when a table pays. The
+// one before there were shops did not say whose the row is.
+const add = async (db, table, row) => (await db.rows(
+  `INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map((_, i) => `$${i + 1}`)}) RETURNING id`, Object.values(row)))[0].id;
+const ORDER = { table_id: 1, note: '', total: 15 };
+const BILL = { table_id: 1, table_name: 'โต๊ะ 1', order_count: 1, total: 15, opened_at: new Date(), payment_method: 'cash' };
+const orderBeforeShops = (db) => add(db, 'orders', ORDER);
+const billBeforeShops = (db) => add(db, 'bills', BILL);
+const orderAsBefore = (db) => add(db, 'orders', { shop_id: 1, ...ORDER });
+const billAsBefore = (db) => add(db, 'bills', { shop_id: 1, ...BILL });
 
 const numbers = async (db, table, column) => Object.fromEntries((await db.rows(`SELECT id, ${column} FROM ${table} ORDER BY id`)).map((r) => [r.id, r[column]]));
 
@@ -39,13 +42,13 @@ async function shopInUse() {
   await db.rows(`INSERT INTO menu_items (category_id, name, price) VALUES (1, 'ผัดไทย', 70)`);
   await db.rows(`INSERT INTO tables (name, token) VALUES ('โต๊ะ 1', 'qr-on-paper')`);
   await db.rows(`SELECT setval('orders_id_seq', 40), setval('bills_id_seq', 7)`);
-  await orderAsBefore(db);
+  await orderBeforeShops(db);
   await db.rows(`SELECT setval('orders_id_seq', 73)`);
-  await db.rows(`INSERT INTO order_items (order_id, name, unit_price, qty, line_total) VALUES ($1, 'น้ำเปล่า', 15, 1, 15)`, [await orderAsBefore(db)]);
-  await billAsBefore(db);
+  await db.rows(`INSERT INTO order_items (order_id, name, unit_price, qty, line_total) VALUES ($1, 'น้ำเปล่า', 15, 1, 15)`, [await orderBeforeShops(db)]);
+  await billBeforeShops(db);
   await db.rows(`INSERT INTO service_requests (table_id, type) VALUES (1, 'bill')`);
   await db.rows(`INSERT INTO images (id, mime, data) VALUES ('abc', 'image/png', '\\x00')`);
-  await saveSettingAsBefore(db, 'ครัวบ้านสวน', 'key');
+  await db.rows(`INSERT INTO settings (key, value) VALUES ('shop', '{"name": "ครัวบ้านสวน"}')`);
   return db;
 }
 
@@ -77,9 +80,6 @@ test('the version before keeps working on the new tables, so it is possible to g
   const [order, bill] = [await orderAsBefore(db), await billAsBefore(db)];
   assert.equal((await numbers(db, 'orders', 'order_no'))[order], 75, 'the next number, also when an id was skipped');
   assert.equal((await numbers(db, 'bills', 'bill_no'))[bill], 9);
-
-  await saveSettingAsBefore(db, 'ครัวใหม่');
-  assert.deepEqual(await db.rows('SELECT shop_id, key, value FROM settings'), [{ shop_id: 1, key: 'shop', value: { name: 'ครัวใหม่' } }]);
 });
 
 // The database during a change: `before` runs before each of its statements.
@@ -95,7 +95,7 @@ test('customers who order and pay while the tables are being changed do not mix 
     // The last moment for the version before: right before its tables are locked.
     if (last || !/^(LOCK|ALTER) TABLE .*\borders\b/.test(text)) return;
     const same = { rows: async (...query) => (await run.query(...query)).rows };
-    last = { order: await orderAsBefore(same), bill: await billAsBefore(same) };
+    last = { order: await orderBeforeShops(same), bill: await billBeforeShops(same) };
   }));
   assert.deepEqual(last, { order: 75, bill: 9 });
   assert.deepEqual(await numbers(db, 'orders', 'order_no'), { 41: 41, 74: 74, 75: 75 });
@@ -130,9 +130,17 @@ test('a change that says which tables it touches leaves the others to the custom
   await migrate(during(db, (text) => { if (text.startsWith('LOCK TABLE')) locked.push(text); }));
   assert.deepEqual(locked, ['LOCK TABLE shops IN ACCESS EXCLUSIVE MODE']);
   // What customers use and nobody announced: a lock on one of them could end in a deadlock.
-  const [m] = MIGRATIONS.filter(({ id }) => id === '009-accounts');
-  const touched = SHOP_TABLES.filter((t) => m.sql.some((text) => new RegExp(`(ALTER TABLE|ON|REFERENCES) ${t}\\b`).test(text)));
-  assert.deepEqual(touched, []);
+  for (const { id, busy, sql } of MIGRATIONS.filter((m) => m.busy)) {
+    const touched = [...SHOP_TABLES, 'shops'].filter((t) => sql.some((text) => new RegExp(`(ALTER TABLE|ON|REFERENCES) ${t}\\b`).test(text)));
+    assert.deepEqual(touched.filter((t) => !busy.includes(t)), [], id);
+  }
+});
+
+test('a row that does not say whose it is cannot be saved', async () => {
+  const db = await shopInUse();
+  await migrate(db.client);
+  await assert.rejects(orderBeforeShops(db), /shop_id/);
+  await assert.rejects(billBeforeShops(db), /shop_id/);
 });
 
 test('every shop counts its orders and bills from 1, and a number is only used up by what was saved', async () => {

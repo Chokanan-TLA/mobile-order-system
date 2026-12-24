@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { alertDialog } from './Dialog.jsx';
 import { knownSession, forgetSession, loadSession, signOut } from '../session.js';
 import HomeScreenApp from './HomeScreenApp.jsx';
@@ -7,10 +8,15 @@ import SignIn from './SignIn.jsx';
 
 // Shows a staff page to who is signed in, and otherwise the page to sign in.
 // `app` ('kitchen' or 'admin') is the app that lands on the home screen, also when
-// somebody adds it before signing in. The children get { me, logout, expired }:
-// `me` is { id, name, email, role, can }, and the page calls `expired` when the
-// server no longer lets it in.
-export default function StaffGate({ title, app, children }) {
+// somebody adds it before signing in. The children get { me, info, logout, expired }:
+// `info` is what the server says (sessionInfo in accounts.js), `me` the person in
+// it, and the page calls `expired` when the server no longer lets it in.
+export default function StaffGate(props) {
+  // Another shop is another start.
+  return <Gate key={useParams().slug ?? ''} {...props} />;
+}
+
+function Gate({ title, app, onlyEmail, children }) {
   const [info, setInfo] = useState(knownSession);
   const [error, setError] = useState('');
   const [why, setWhy] = useState(''); // why somebody has to sign in again
@@ -42,10 +48,10 @@ export default function StaffGate({ title, app, children }) {
 
   return (
     <>
-      <HomeScreenApp name={app} />
+      {app && <HomeScreenApp name={app} />}
       {!info && <div className="center-msg"><Loading error={error} onRetry={() => load()} /></div>}
-      {info?.user && children({ me: info.user, logout, expired })}
-      {info && !info.user && <SignIn title={title} info={info} why={why} onSignedIn={() => loadSession().then(setInfo)} />}
+      {info?.user && children({ me: info.user, info, logout, expired })}
+      {info && !info.user && <SignIn title={title} info={onlyEmail ? { ...info, device: null, shared_pin: false, setup: false } : info} why={why} onSignedIn={() => loadSession().then(setInfo)} />}
     </>
   );
 }
