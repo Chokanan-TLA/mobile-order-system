@@ -49,13 +49,20 @@ function sortOrder(body) {
 // ---------- shop settings & PromptPay ----------
 const PAYMENT_DEFAULTS = { enabled: false, mode: 'image', promptpay_id: '', account_name: '', qr_payload: '', has_image: false };
 
+const versionOf = (row) => new Date(row.updated_at).getTime();
+
 async function loadSettings() {
-  const { rows } = await query(`SELECT key, value, updated_at FROM settings WHERE key IN ('shop', 'payment')`);
+  // The logo itself stays in the database: only whether there is one, and since when.
+  const { rows } = await query(
+    `SELECT key, updated_at, CASE WHEN key <> 'shop_logo' THEN value END AS value
+     FROM settings WHERE key IN ('shop', 'shop_logo', 'payment')`,
+  );
   const by = Object.fromEntries(rows.map((r) => [r.key, r]));
   return {
     shop_name: by.shop?.value?.name ?? '',
+    logo_url: by.shop_logo ? `/api/shop/logo?v=${versionOf(by.shop_logo)}` : null,
     payment: { ...PAYMENT_DEFAULTS, ...by.payment?.value },
-    version: by.payment ? new Date(by.payment.updated_at).getTime() : 0,
+    version: by.payment ? versionOf(by.payment) : 0,
   };
 }
 
@@ -67,6 +74,16 @@ const saveSetting = (key, value) =>
   );
 
 const qrImageUrl = (s) => (s.payment.has_image ? `/api/payment/qr-image?v=${s.version}` : null);
+
+// Sends a picture that is kept in the settings. Its address changes with the
+// picture (?v=), so browsers may keep it for good.
+const settingPicture = (key) => async (req, res) => {
+  const { rows } = await query('SELECT value FROM settings WHERE key = $1', [key]);
+  const m = /^data:(image\/[a-z+.-]+);base64,(.+)$/.exec(rows[0]?.value?.data_url ?? '');
+  if (!m) throw httpError(404, 'ไม่พบรูปนี้');
+  res.set({ 'Cache-Control': req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+  res.type(m[1]).send(Buffer.from(m[2], 'base64'));
+};
 
 // How the customer can pay this bill, or null when PromptPay is not set up.
 function paymentFor(total, s) {
@@ -84,20 +101,33 @@ async function billWithPayment({ order_ids, ...bill }) {
   return { ...bill, shop_name: s.shop_name, payment: paymentFor(bill.total, s) };
 }
 
+// For what the pages ask for every few seconds. The browser keeps the last
+// answer and only asks whether it is still right; Express then says 304 (not
+// changed) and sends nothing.
+const live = (_req, res, next) => {
+  res.set('Cache-Control', 'private, no-cache');
+  next();
+};
+
 // ---------- public (customer) ----------
 api.get('/health', async (_req, res) => {
   await query('SELECT 1');
   res.json({ ok: true });
 });
 
-api.get('/menu', async (_req, res) => {
-  const cats = await query('SELECT id, name, sort_order FROM categories ORDER BY sort_order, id');
-  const items = await query(`
-    SELECT i.id, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order
-    FROM menu_items i LEFT JOIN categories c ON c.id = i.category_id
-    ORDER BY c.sort_order NULLS LAST, c.id, i.sort_order, i.id`);
-  res.json({ categories: cats.rows, items: items.rows });
+api.get('/menu', live, async (_req, res) => {
+  const [categories, items, { shop_name: name, logo_url }] = await Promise.all([
+    query('SELECT id, name, sort_order FROM categories ORDER BY sort_order, id'),
+    query(`
+      SELECT i.id, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order
+      FROM menu_items i LEFT JOIN categories c ON c.id = i.category_id
+      ORDER BY c.sort_order NULLS LAST, c.id, i.sort_order, i.id`),
+    loadSettings(),
+  ]);
+  res.json({ shop: { name, logo_url }, categories: categories.rows, items: items.rows });
 });
+
+api.get('/shop/logo', settingPicture('shop_logo'));
 
 // Pictures never change (a new picture gets a new address), so browsers and
 // Vercel's cache may keep them for good.
@@ -107,32 +137,38 @@ api.get('/images/:id', async (req, res) => {
   res.type(mime).send(data);
 });
 
+async function customerBill(table) {
+  const { table_id, opened_at, unserved, unserved_total, ...bill } = await currentBill(db, table);
+  return billWithPayment(bill);
+}
+
+// Everything about a table that its customers see change, in one request: what
+// they ordered since the table was last paid or cleared, their calls, and
+// while they look at it (?bill=1) the bill.
+api.get('/tables/:token/live', live, async (req, res) => {
+  const t = await tableByToken(req.params.token);
+  const [orders, requests, bill] = await Promise.all([
+    visitOrders(db, t.id), tableCalls(db, t.id), req.query.bill ? customerBill(t) : null,
+  ]);
+  res.json({ table: { id: t.id, name: t.name }, orders, requests, bill });
+});
+
+// The same in parts, for pages that were opened before /live existed.
 api.get('/tables/:token', async (req, res) => {
   const t = await tableByToken(req.params.token);
   res.json({ id: t.id, name: t.name });
 });
-
-// Orders placed at this table since it was last paid or cleared.
 api.get('/tables/:token/orders', async (req, res) => {
   const t = await tableByToken(req.params.token);
   res.json(await visitOrders(db, t.id));
 });
-
 api.get('/tables/:token/bill', async (req, res) => {
-  const t = await tableByToken(req.params.token);
-  const { table_id, opened_at, unserved, unserved_total, ...bill } = await currentBill(db, t);
-  res.json(await billWithPayment(bill));
+  res.json(await customerBill(await tableByToken(req.params.token)));
 });
 
 // The shop's uploaded PromptPay QR picture (shown on bills when it cannot be
 // turned into a QR with the amount).
-api.get('/payment/qr-image', async (req, res) => {
-  const { rows } = await query(`SELECT value FROM settings WHERE key = 'payment_qr_image'`);
-  const m = /^data:(image\/[a-z+.-]+);base64,(.+)$/.exec(rows[0]?.value?.data_url ?? '');
-  if (!m) throw httpError(404, 'ไม่พบรูป QR');
-  res.set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache');
-  res.type(m[1]).send(Buffer.from(m[2], 'base64'));
-});
+api.get('/payment/qr-image', settingPicture('payment_qr_image'));
 
 api.post('/orders', async (req, res) => {
   const { tableToken, items, note } = req.body ?? {};
@@ -223,7 +259,7 @@ api.get('/kitchen/orders', requireStaff, async (_req, res) => {
 });
 
 // Everything the kitchen screen shows, in one request.
-api.get('/kitchen/live', requireStaff, async (_req, res) => {
+api.get('/kitchen/live', requireStaff, live, async (_req, res) => {
   const [orders, requests] = await Promise.all([kitchenOrders(db), openCalls(db)]);
   res.json({ orders, requests });
 });
@@ -246,7 +282,7 @@ admin.use(requireStaff);
 
 // The state of the tables and what still needs somebody's attention. Every page
 // of the back office asks for this every few seconds.
-admin.get('/live', async (_req, res) => {
+admin.get('/live', live, async (_req, res) => {
   const [tables, requests, orders] = await Promise.all([tablesOverview(db), openCalls(db), newOrders(db)]);
   res.json({ tables, requests, orders });
 });
@@ -475,15 +511,25 @@ admin.delete('/tables/:id', async (req, res) => {
 // ---------- staff: shop settings ----------
 async function settingsResponse() {
   const s = await loadSettings();
-  return { shop_name: s.shop_name, payment: { ...s.payment, image_url: qrImageUrl(s) } };
+  return { shop_name: s.shop_name, logo_url: s.logo_url, payment: { ...s.payment, image_url: qrImageUrl(s) } };
+}
+
+// A picture in the settings: a data: URL to replace it, null to remove it, or
+// left out to keep the current one.
+function checkPicture(picture, maxLength) {
+  if (picture === undefined || picture === null) return;
+  if (!/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(picture)) throw httpError(400, 'ไฟล์รูปไม่ถูกต้อง');
+  if (picture.length > maxLength) throw httpError(400, 'รูปใหญ่เกินไป');
+}
+async function savePicture(key, picture) {
+  if (picture === null) await query('DELETE FROM settings WHERE key = $1', [key]);
+  else if (picture !== undefined) await saveSetting(key, { data_url: picture });
 }
 
 admin.get('/settings', async (_req, res) => {
   res.json(await settingsResponse());
 });
 
-// payment.qr_image: a data: URL to replace the picture, null to remove it,
-// or left out to keep the current one.
 admin.put('/settings', async (req, res) => {
   const body = req.body ?? {};
   const p = body.payment ?? {};
@@ -494,27 +540,20 @@ admin.put('/settings', async (req, res) => {
     promptpay_id: sanitizeId(p.promptpay_id),
     account_name: String(p.account_name ?? '').trim().slice(0, 80),
     qr_payload: String(p.qr_payload ?? '').trim(),
-    has_image: current.payment.has_image,
+    has_image: p.qr_image === undefined ? current.payment.has_image : p.qr_image !== null,
   };
+  checkPicture(p.qr_image, 2_000_000);
+  checkPicture(body.logo, 700_000);
   if (payment.promptpay_id && promptpayIdError(payment.promptpay_id)) throw httpError(400, promptpayIdError(payment.promptpay_id));
   if (payment.qr_payload && !parseThaiQr(payment.qr_payload)) throw httpError(400, 'ข้อมูลใน QR นี้ไม่ใช่ QR พร้อมเพย์ / Thai QR Payment');
-
-  const image = p.qr_image;
-  if (typeof image === 'string') {
-    if (!/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(image)) throw httpError(400, 'ไฟล์รูปไม่ถูกต้อง');
-    if (image.length > 2_000_000) throw httpError(400, 'รูปใหญ่เกินไป');
-    payment.has_image = true;
-  } else if (image === null) {
-    payment.has_image = false;
-  }
 
   if (payment.enabled && payment.mode === 'id' && !payment.promptpay_id) throw httpError(400, 'กรุณาใส่เบอร์หรือเลขพร้อมเพย์');
   if (payment.enabled && payment.mode === 'image' && !payment.qr_payload && !payment.has_image) {
     throw httpError(400, 'กรุณาอัปโหลดรูป QR พร้อมเพย์ของร้าน');
   }
 
-  if (typeof image === 'string') await saveSetting('payment_qr_image', { data_url: image });
-  else if (image === null) await query(`DELETE FROM settings WHERE key = 'payment_qr_image'`);
+  await savePicture('payment_qr_image', p.qr_image);
+  await savePicture('shop_logo', body.logo);
   await saveSetting('shop', { name: String(body.shop_name ?? '').trim().slice(0, 80) });
   await saveSetting('payment', payment);
   res.json(await settingsResponse());
