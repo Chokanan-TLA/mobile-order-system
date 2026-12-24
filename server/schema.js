@@ -227,7 +227,7 @@ const appliedMigrations = async (db) => new Set((await db.query('SELECT id FROM 
 // every table and tries again.
 async function lockTables(db) {
   const { rows: [{ tables }] } = await db.query(
-    `SELECT string_agg(quote_ident(tablename), ', ') AS tables FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user`);
+    `SELECT string_agg(quote_ident(tablename), ', ') AS tables FROM pg_tables WHERE schemaname = 'public' AND pg_has_role(tableowner, 'USAGE')`);
   await db.query(`SET LOCAL lock_timeout = '100ms'`);
   for (let tries = 1; ; tries++) {
     await db.query('SAVEPOINT nothing_locked');
