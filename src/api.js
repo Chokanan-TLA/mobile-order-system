@@ -1,5 +1,11 @@
+// The shop in the address of a staff page (/s/<shop>/admin), or '' on other pages.
+export const shopInAddress = () => /^\/s\/([^/]+)/.exec(window.location.pathname)?.[1] ?? '';
+
 async function send(path, { method = 'GET', body } = {}) {
-  const headers = {};
+  // Two windows can be open on two shops, so every request says which one it is
+  // about. The server looks up what this person may do there.
+  const shop = shopInAddress();
+  const headers = shop ? { 'x-shop': shop } : {};
   if (body !== undefined) headers['content-type'] = 'application/json';
   let res;
   try {

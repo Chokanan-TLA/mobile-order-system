@@ -1,6 +1,6 @@
 // Who is signed in on this browser. The session itself is in a cookie that this
 // program cannot read; the server says who it is and what they may do.
-import { api } from './api.js';
+import { api, shopInAddress } from './api.js';
 
 // Browsers that signed in before there were accounts still remember the shop's
 // PIN here. It is handed in once for a session, and forgotten.
@@ -16,16 +16,24 @@ async function handInOldPin() {
   localStorage.removeItem(OLD_PIN);
 }
 
-let known = null; // so that going from one staff page to another does not wait
-export const knownSession = () => known;
-export const forgetSession = () => { known = null; };
+// What the server said, by the shop in the address: somebody can be an owner in
+// one and a stranger in the next. So that going from page to page does not wait.
+let known = {};
+export const knownSession = () => known[shopInAddress()] ?? null;
+export const forgetSession = () => { known = {}; };
 
-let asking = null;
+const asking = {};
 export function loadSession() {
-  asking ??= handInOldPin().then(() => api('/staff/session'))
-    .then((info) => { known = info; return info; })
-    .finally(() => { asking = null; });
-  return asking;
+  const shop = shopInAddress();
+  asking[shop] ??= handInOldPin().then(() => api('/staff/session'))
+    .then((info) => {
+      known[shop] = info;
+      // Without a shop in the address it is about the one they go on to.
+      if (!shop && info.shop) known[info.home] = info;
+      return info;
+    })
+    .finally(() => { delete asking[shop]; });
+  return asking[shop];
 }
 
 export async function signOut() {

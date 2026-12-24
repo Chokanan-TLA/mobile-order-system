@@ -10,7 +10,8 @@ import Icon from '../components/Icon.jsx';
 import Loading from '../components/Loading.jsx';
 import Skeleton from '../components/Skeleton.jsx';
 import SoundButton from '../components/SoundButton.jsx';
-import StaffGate from '../components/StaffGate.jsx';
+import ShopGate from '../components/ShopGate.jsx';
+import ShopStrip from '../components/ShopStrip.jsx';
 
 const COLUMNS = [
   { status: 'new', title: 'ออเดอร์ใหม่', next: 'preparing', action: 'เริ่มทำ', none: 'ไม่มีออเดอร์ใหม่' },
@@ -20,17 +21,18 @@ const COLUMNS = [
 const LATE_MINUTES = 15;
 
 export default function Kitchen() {
-  return <StaffGate title="หน้าจอครัว (KDS)" app="kitchen">{(gate) => <Board {...gate} />}</StaffGate>;
+  return <ShopGate title="หน้าจอครัว (KDS)" app="kitchen">{(gate) => <Board {...gate} />}</ShopGate>;
 }
 
-function Board({ me, logout, expired }) {
+function Board({ me, info, base, logout, expired }) {
+  const lookOnly = me.read_only; // the server refuses changes as well
   // Others may only cancel what nobody has started on or paid for, like the server says.
   const mayCancel = (order) => me.can.includes('void') || !order.paid;
   const sound = useAlertSound('kitchen');
   const now = useNow();
   const [tab, setTab] = useState('new'); // the column shown on phones
   const { data: board, error, change } = useLiveData('/kitchen/live', 3000, {
-    onData: ({ orders, requests }) => sound.announce([...orders.map((o) => `order-${o.id}`), ...requests.map((r) => `call-${r.id}`)]),
+    onData: ({ orders, requests }) => !lookOnly && sound.announce([...orders.map((o) => `order-${o.id}`), ...requests.map((r) => `call-${r.id}`)]),
     onSignedOut: expired,
   });
 
@@ -65,15 +67,16 @@ function Board({ me, logout, expired }) {
   return (
     <div className="kds">
       <header className="kds-header">
-        {me.can.includes('bills') && <Link className="btn ghost" to="/admin" aria-label="กลับหลังร้าน"><Icon name="back" /><span className="desktop-text">หลังร้าน</span></Link>}
+        {me.can.includes('bills') && <Link className="btn ghost" to={`${base}/admin`} aria-label="กลับหลังร้าน"><Icon name="back" /><span className="desktop-text">หลังร้าน</span></Link>}
         <h1 className="grow">ครัว<span className="desktop-text"> · Kitchen Display</span></h1>
         <div className="row gap">
-          <SoundButton sound={sound} />
+          {!lookOnly && <SoundButton sound={sound} />}
           <Button kind="ghost" icon="logout" aria-label="ออกจากระบบ" onClick={logout}><span className="desktop-text">ออกจากระบบ</span></Button>
         </div>
       </header>
       {error && <div className="offline" role="alert">เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กำลังลองใหม่...</div>}
-      {sound.waiting && <div className="kds-hint">แตะหน้าจอหนึ่งครั้งเพื่อเปิดเสียงเตือน</div>}
+      {me.viewing && <ShopStrip me={me} info={info} app="kitchen" />}
+      {sound.waiting && !lookOnly && <div className="kds-hint">แตะหน้าจอหนึ่งครั้งเพื่อเปิดเสียงเตือน</div>}
       {board?.requests.length > 0 && (
         <div className="kds-requests">
           {board.requests.map((r) => (
@@ -82,7 +85,7 @@ function Board({ me, logout, expired }) {
               <span className="grow">
                 <strong>{r.table_name}</strong> {r.type === 'bill' ? 'ขอเช็คบิล' : 'เรียกพนักงาน'} <span className="alert-time">{timeAgo(r.created_at, now)}</span>
               </span>
-              <Button className="small" onClick={() => acknowledge(r)}>รับทราบ</Button>
+              <Button className="small" disabled={lookOnly} onClick={() => acknowledge(r)}>รับทราบ</Button>
             </div>
           ))}
         </div>
@@ -96,7 +99,7 @@ function Board({ me, logout, expired }) {
       </nav>
       {!board && <Loading><Skeleton className="kds-cols" count={3} height={320} /></Loading>}
       {board && (
-        <div className={`kds-cols show-${tab}`}>
+        <fieldset disabled={lookOnly} className={`kds-cols show-${tab}`}>
           {COLUMNS.map((col) => {
             const orders = inColumn(col.status);
             return (
@@ -107,7 +110,7 @@ function Board({ me, logout, expired }) {
               </section>
             );
           })}
-        </div>
+        </fieldset>
       )}
     </div>
   );

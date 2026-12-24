@@ -5,8 +5,8 @@ import { tabsFor } from './tabs.js';
 // Switches between the pages under one tab of the back office. `tab` is its name
 // in tabs.js. Nothing when there is only one page for this person.
 export default function SubTabs({ tab, label }) {
-  const { me } = useAdmin();
-  const pages = tabsFor(me.can).find((t) => t.name === tab)?.pages ?? [];
+  const { me, base } = useAdmin();
+  const pages = tabsFor(me.can, base).find((t) => t.name === tab)?.pages ?? [];
   if (pages.length < 2) return null;
   return (
     <nav className="seg" aria-label={label}>

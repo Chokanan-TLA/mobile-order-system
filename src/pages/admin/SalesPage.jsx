@@ -6,6 +6,7 @@ import Button from '../../components/Button.jsx';
 import Icon from '../../components/Icon.jsx';
 import Loading from '../../components/Loading.jsx';
 import Skeleton from '../../components/Skeleton.jsx';
+import { useAdmin } from '../Admin.jsx';
 import SalesChart from './SalesChart.jsx';
 import SubTabs from './SubTabs.jsx';
 
@@ -52,6 +53,7 @@ function downloadCsv(report, rows) {
 }
 
 export default function SalesPage() {
+  const { base } = useAdmin();
   const [thisYear, thisMonth] = thaiDay().split('-').map(Number);
   const [period, setPeriod] = useState({ group: 'day', year: thisYear, month: thisMonth });
   const { data: report, error, loading, reload } = useLoad(`/admin/reports/sales?${new URLSearchParams(period)}`);
@@ -168,7 +170,7 @@ export default function SalesPage() {
         </div>
         <p className="muted small">
           นับเฉพาะบิลที่ชำระแล้ว ตามเวลาที่ชำระ (เวลาประเทศไทย)
-          {voided.bills > 0 && <> · ไม่รวมบิลที่ยกเลิก {count(voided.bills)} บิล {baht(voided.total)} ดูได้ที่<Link className="link" to="/admin/sales/bills">ประวัติบิล</Link></>}
+          {voided.bills > 0 && <> · ไม่รวมบิลที่ยกเลิก {count(voided.bills)} บิล {baht(voided.total)} ดูได้ที่<Link className="link" to={`${base}/admin/sales/bills`}>ประวัติบิล</Link></>}
           {unbilled.orders > 0 && ` · มีออเดอร์เก่าที่ไม่เคยเช็คบิล ${count(unbilled.orders)} ออเดอร์ รวม ${baht(unbilled.total)} ไม่รวมอยู่ในรายงานนี้`}
         </p>
       </div>
