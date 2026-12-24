@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { api, getPin, setPin } from '../api.js';
 import Button from './Button.jsx';
+import HomeScreenApp from './HomeScreenApp.jsx';
 
 // Asks for the staff PIN once per device and remembers it. The page behind it
 // opens right away with a remembered PIN: the server checks the PIN with every
 // request, and the page calls `expired` when it is no longer the right one.
-export default function StaffGate({ title, children }) {
+// `app` ('kitchen' or 'admin') is the app that lands on the home screen, also when
+// somebody adds it before signing in.
+export default function StaffGate({ title, app, children }) {
   const [signedIn, setSignedIn] = useState(() => Boolean(getPin()));
   const [pin, setPinInput] = useState('');
   const [checking, setChecking] = useState(false);
@@ -17,7 +20,14 @@ export default function StaffGate({ title, children }) {
     setError(why);
     setSignedIn(false);
   };
-  if (signedIn) return children({ logout: () => signOut(''), expired: () => signOut('PIN นี้ใช้ไม่ได้แล้ว กรุณาใส่ PIN ใหม่') });
+  if (signedIn) {
+    return (
+      <>
+        <HomeScreenApp name={app} />
+        {children({ logout: () => signOut(''), expired: () => signOut('PIN นี้ใช้ไม่ได้แล้ว กรุณาใส่ PIN ใหม่') })}
+      </>
+    );
+  }
 
   const signIn = async (e) => {
     e.preventDefault();
@@ -35,6 +45,7 @@ export default function StaffGate({ title, children }) {
 
   return (
     <div className="center-msg">
+      <HomeScreenApp name={app} />
       <form className="pin-box" onSubmit={signIn}>
         <h2>{title}</h2>
         <p className="muted">ใส่ PIN พนักงาน</p>

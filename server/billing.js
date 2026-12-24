@@ -18,7 +18,7 @@ const CURRENT_CALL = `(r.status = 'open' OR (r.type = 'bill' AND r.created_at >=
 export const money = (sum) => `COALESCE(ROUND((${sum})::numeric, 2), 0)::float8`;
 
 const ORDER_WITH_ITEMS = `
-  SELECT o.id, o.status, o.note, o.total, o.created_at, o.updated_at, o.acked_at IS NOT NULL AS acked,
+  SELECT o.id, o.order_no, o.status, o.note, o.total, o.created_at, o.updated_at, o.acked_at IS NOT NULL AS acked,
          EXISTS (SELECT 1 FROM bills b WHERE b.id = o.bill_id AND b.voided_at IS NULL) AS paid,
          t.id AS table_id, t.name AS table_name,
          COALESCE((SELECT json_agg(json_build_object(
@@ -169,11 +169,11 @@ function cashReceived(method, received, total) {
 // table. Orders keep their status, so the kitchen still finishes them.
 export async function checkout(db, tableId, { method, seenTotal, received }) {
   const { order_ids, ...bill } = await takeBill(db, tableId, seenTotal);
-  let saved = { id: null, paid_at: null, cash_received: null };
+  let saved = { id: null, bill_no: null, paid_at: null, cash_received: null };
   if (order_ids.length) {
     ({ rows: [saved] } = await db.query(
       `INSERT INTO bills (table_id, table_name, order_count, total, items, opened_at, paid_at, payment_method, cash_received)
-       VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp(),$7,$8) RETURNING id, paid_at, cash_received`,
+       VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp(),$7,$8) RETURNING id, bill_no, paid_at, cash_received`,
       [bill.table_id, bill.table_name, bill.order_count, bill.total, JSON.stringify(bill.items), bill.opened_at, method,
         cashReceived(method, received, bill.total)],
     ));

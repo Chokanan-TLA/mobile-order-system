@@ -30,7 +30,7 @@ test('the bill history finds bills by number, table, dish and day', async () => 
   const second = (await pay(b)).body;
   await sql(`UPDATE bills SET paid_at = '2026-03-31T18:30:00Z' WHERE id = $1`, [first.id]); // 01:30 on 1 April in Bangkok
 
-  assert.deepEqual(ids(await search({ q: `#${String(second.id).padStart(5, '0')}` })), [second.id]);
+  assert.deepEqual(ids(await search({ q: `#${String(second.bill_no).padStart(5, '0')}` })), [second.id]);
   assert.deepEqual(ids(await search({ q: 'ระเบียง' })), [first.id]);
   assert.deepEqual(ids(await search({ q: 'ต้มยำ' })), [first.id]);
   assert.deepEqual(ids(await search({ q: '100%' })), [second.id]);
@@ -80,7 +80,7 @@ test('a cancelled bill needs a reason, is no sale any more, and stays in the his
   assert.deepEqual(after.outstanding, { orders: 0, tables: 0, total: 0 }, 'a cancelled bill is not owed either');
   assert.deepEqual(after.voided, { bills: before.voided.bills + 1, total: before.voided.total + 120 });
 
-  const { bills: [found], summary } = await search({ q: `#${bill.id}` });
+  const { bills: [found], summary } = await search({ q: `#${bill.bill_no}` });
   assert.equal(found.void_reason, 'คิดเงินผิดโต๊ะ');
   assert.deepEqual(summary, { count: 1, voided: 1, total: 0 });
 

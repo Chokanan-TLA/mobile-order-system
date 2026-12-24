@@ -6,20 +6,21 @@ const column = (page, title) => page.locator('.kds-col').filter({ has: page.getB
 
 test('an order moves on right away, without waiting for the server', async ({ page, request }) => {
   const table = await newTable(request, 'โต๊ะครัวทันใจ');
-  const { id } = await order(request, table, 'ผัดไทย');
+  const { order_no: number } = await order(request, table, 'ผัดไทย');
   let answer;
   await page.route('**/status', async (route) => {
     await new Promise((resolve) => { answer = resolve; });
     await route.continue();
   });
   await openAdmin(page, '/kitchen');
+  await expect(column(page, 'ออเดอร์ใหม่')).toContainText(`#${number} ·`);
   await column(page, 'ออเดอร์ใหม่').getByRole('button', { name: 'เริ่มทำ' }).click();
   await expect(column(page, 'กำลังทำ')).toContainText(table.name);
   await expect(column(page, 'ออเดอร์ใหม่')).toContainText('ไม่มีออเดอร์ใหม่');
   await expect(page.locator('.toast')).toHaveCount(0); // not saved yet
 
   answer();
-  await expect(page.locator('.toast')).toHaveText(`ออเดอร์ #${id} ${table.name}: กำลังทำ`);
+  await expect(page.locator('.toast')).toHaveText(`ออเดอร์ #${number} ${table.name}: กำลังทำ`);
   await expect(column(page, 'กำลังทำ')).toContainText(table.name);
 });
 

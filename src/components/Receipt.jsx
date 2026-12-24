@@ -11,7 +11,7 @@ export default function Receipt({ bill, copy = false, printedAt, children }) {
         {bill.shop_name && <div className="receipt-shop">{bill.shop_name}</div>}
         <h2>{paid ? 'ใบเสร็จรับเงิน' : 'บิลค่าอาหาร'}{copy && ' (สำเนา)'}</h2>
         <div className="receipt-table">{bill.table_name}</div>
-        {paid && <div className="small">เลขที่บิล {billNumber(bill.id)}</div>}
+        {paid && <div className="small">เลขที่บิล {billNumber(bill)}</div>}
         <div className="small muted">
           เปิดโต๊ะ {dateTime(bill.opened_at)} · {paid ? `ชำระ ${dateTime(bill.paid_at)}` : `พิมพ์ ${dateTime(printedAt)}`}
         </div>

@@ -65,7 +65,9 @@ test('clearing a table cancels its unpaid orders: gone from the kitchen, never a
   assert.equal(report.outstanding.total, 0);
 
   // A kitchen screen that has not refreshed yet cannot bring the order back.
-  assert.equal((await setStatus(cooking, 'ready')).status, 409);
+  const refused = await setStatus(cooking, 'ready');
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, new RegExp(`#${cooking.order_no} `));
   assert.equal(await inKitchen(cooking), false);
 });
 
@@ -94,6 +96,25 @@ test('an order that arrives while staff confirm is not billed or cancelled unsee
   assert.equal(await inKitchen(late), true);
 
   assert.equal((await post(`/admin/tables/${table.id}/checkout`, { method: 'cash', total: 45 })).body.total, 45);
+});
+
+test('orders and bills count on from the last one, and everybody sees the same number', async () => {
+  const table = await newTable('โต๊ะเลขที่');
+  const first = await order(table, 'น้ำเปล่า');
+  const second = await order(table, 'ผัดไทย');
+  assert.equal(second.order_no, first.order_no + 1);
+  const mine = (orders) => orders.filter((o) => o.table_id === table.id).map((o) => o.order_no).sort((a, b) => a - b);
+  for (const path of [`/tables/${table.token}/live`, '/kitchen/live', '/admin/live']) {
+    assert.deepEqual(mine((await get(path)).orders), [first.order_no, second.order_no], path);
+  }
+
+  const { body: bill } = await post(`/admin/tables/${table.id}/checkout`);
+  await order(table, 'น้ำเปล่า');
+  const { body: next } = await post(`/admin/tables/${table.id}/checkout`);
+  assert.equal(next.bill_no, bill.bill_no + 1);
+  assert.equal((await get(`/admin/bills/${bill.id}`)).bill_no, bill.bill_no);
+  const { body: nothing } = await post(`/admin/tables/${table.id}/checkout`);
+  assert.equal(nothing.bill_no, null, 'a table that ordered nothing gets no bill, so no number either');
 });
 
 test('clearing a table is all or nothing', async () => {

@@ -12,7 +12,7 @@ export default function BillDetail({ bill, onClose, onVoided }) {
   const [voiding, setVoiding] = useState(false);
   return (
     <Modal
-      title={`บิล ${billNumber(bill.id)}`} onClose={onClose}
+      title={`บิล ${billNumber(bill)}`} onClose={onClose}
       footer={(
         <>
           {!bill.voided_at && <Button kind="ghost" onClick={() => setVoiding(true)}>ยกเลิกบิล</Button>}
@@ -45,7 +45,7 @@ function VoidDialog({ bill, onClose, onVoided }) {
 
   return (
     <Modal
-      size="sm" backdropClass="no-print" title={`ยกเลิกบิล ${billNumber(bill.id)}?`} onClose={onClose} onSubmit={save}
+      size="sm" backdropClass="no-print" title={`ยกเลิกบิล ${billNumber(bill)}?`} onClose={onClose} onSubmit={save}
       footer={(
         <>
           <Button data-autofocus onClick={onClose}>ไม่ยกเลิก</Button>

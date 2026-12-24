@@ -8,6 +8,9 @@ process.env.ADMIN_PIN = 'test-pin';
 
 let server;
 before(async () => {
+  // Ids far away from the numbers that people see, so a test notices when one
+  // is used for the other.
+  await query(`SELECT setval('orders_id_seq', 5000), setval('bills_id_seq', 7000)`);
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
 });
