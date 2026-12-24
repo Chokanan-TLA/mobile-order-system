@@ -27,7 +27,7 @@ test('the pages under a tab have an address too, and keep that tab selected', as
   await expect(page).toHaveURL(/\/admin\/tables\/qr$/);
   await expect(page.locator('.admin-nav [aria-current="page"]')).toHaveText('โต๊ะ');
   await openAdmin(page, '/admin/sales');
-  await page.getByRole('link', { name: 'ประวัติบิล' }).click();
+  await page.getByRole('navigation', { name: 'มุมมองยอดขาย' }).getByRole('link', { name: 'ประวัติบิล' }).click();
   await expect(page).toHaveURL(/\/admin\/sales\/bills$/);
   await expect(page.locator('.admin-nav [aria-current="page"]')).toHaveText('ยอดขาย');
 });

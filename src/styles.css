@@ -66,7 +66,7 @@ a { color: var(--brand); }
 .empty p { margin: 0; }
 .refreshing { opacity: .55; transition: opacity .15s .15s; }
 
-.btn { border: 0; border-radius: 10px; padding: 8px 16px; min-height: var(--tap); cursor: pointer; font-weight: var(--strong); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.btn { border: 0; border-radius: 10px; padding: 8px 16px; min-width: var(--tap); min-height: var(--tap); cursor: pointer; font-weight: var(--strong); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn.primary { background: var(--brand); color: #fff; }
 .btn.primary:not(:disabled):active { background: var(--brand-dark); }
