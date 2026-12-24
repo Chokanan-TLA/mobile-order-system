@@ -48,14 +48,17 @@ test('every page starts at its top, from a tab and from its address', async ({ p
 });
 
 test('the kitchen and the back office can be put on the home screen, each as an app of its own', async ({ page, request }) => {
-  for (const [path, name] of [['/kitchen', 'จอครัว'], ['/admin/menu', 'หลังร้าน']]) {
-    await openAdmin(page, path);
-    await expect(page.locator('link[rel=manifest]')).toHaveCount(1);
-    const app = await (await request.get(await page.locator('link[rel=manifest]').getAttribute('href'))).json();
-    expect(app).toMatchObject({ name, display: 'standalone', start_url: expect.stringMatching(/^\/(kitchen|admin)$/) });
-    const icons = [...app.icons.map((i) => i.src), await page.locator('link[rel=apple-touch-icon]').getAttribute('href')];
-    expect(icons).toHaveLength(4);
-    for (const icon of icons) expect((await request.get(icon)).headers()['content-type'], icon).toBe('image/png');
+  for (const signedIn of [false, true]) { // a new tablet still shows the PIN page
+    for (const [path, name] of [['/kitchen', 'จอครัว'], ['/admin/menu', 'หลังร้าน']]) {
+      await (signedIn ? openAdmin(page, path) : page.goto(path));
+      await expect(page.getByLabel('PIN พนักงาน')).toHaveCount(signedIn ? 0 : 1);
+      await expect(page.locator('link[rel=manifest]')).toHaveCount(1);
+      const app = await (await request.get(await page.locator('link[rel=manifest]').getAttribute('href'))).json();
+      expect(app).toMatchObject({ name, display: 'standalone', start_url: expect.stringMatching(/^\/(kitchen|admin)$/) });
+      const icons = [...app.icons.map((i) => i.src), await page.locator('link[rel=apple-touch-icon]').getAttribute('href')];
+      expect(icons).toHaveLength(4);
+      for (const icon of icons) expect((await request.get(icon)).headers()['content-type'], icon).toBe('image/png');
+    }
   }
 });
 

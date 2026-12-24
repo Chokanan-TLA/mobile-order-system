@@ -6,7 +6,6 @@ import { useLiveData } from '../useLiveData.js';
 import { useNow } from '../useNow.js';
 import Button from '../components/Button.jsx';
 import { confirmDialog } from '../components/Dialog.jsx';
-import HomeScreenApp from '../components/HomeScreenApp.jsx';
 import Icon from '../components/Icon.jsx';
 import Loading from '../components/Loading.jsx';
 import Skeleton from '../components/Skeleton.jsx';
@@ -21,7 +20,7 @@ const COLUMNS = [
 const LATE_MINUTES = 15;
 
 export default function Kitchen() {
-  return <StaffGate title="หน้าจอครัว (KDS)">{(gate) => <Board {...gate} />}</StaffGate>;
+  return <StaffGate title="หน้าจอครัว (KDS)" app="kitchen">{(gate) => <Board {...gate} />}</StaffGate>;
 }
 
 function Board({ logout, expired }) {
@@ -64,7 +63,6 @@ function Board({ logout, expired }) {
   const inColumn = (status) => board?.orders.filter((o) => o.status === status) ?? [];
   return (
     <div className="kds">
-      <HomeScreenApp name="kitchen" />
       <header className="kds-header">
         <Link className="btn ghost" to="/admin" aria-label="กลับหลังร้าน"><Icon name="back" /><span className="desktop-text">หลังร้าน</span></Link>
         <h1 className="grow">ครัว<span className="desktop-text"> · Kitchen Display</span></h1>
