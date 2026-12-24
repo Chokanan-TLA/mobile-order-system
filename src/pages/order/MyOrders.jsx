@@ -1,4 +1,4 @@
-import { baht, clock, STATUS_LABEL } from '../../api.js';
+import { baht, clock, orderNumber, STATUS_LABEL } from '../../api.js';
 import { sumMoney } from '../../../shared/money.js';
 
 // What this table ordered so far, and how far the kitchen is.
@@ -10,7 +10,7 @@ export default function MyOrders({ orders }) {
       {orders.map((o) => (
         <div key={o.id} className="card order-card">
           <div className="row between">
-            <strong>ออเดอร์ #{o.id}</strong>
+            <strong>ออเดอร์ {orderNumber(o)}</strong>
             <span className={`tag s-${o.status}`}>{STATUS_LABEL[o.status]}</span>
           </div>
           <div className="muted small">สั่งเมื่อ {clock(o.created_at)}</div>

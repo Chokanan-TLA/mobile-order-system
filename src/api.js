@@ -60,7 +60,10 @@ export const dateTime = (iso) =>
 export const thaiDay = (daysAgo = 0) =>
   new Date(Date.now() - daysAgo * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
 
-export const billNumber = (id) => `#${String(id).padStart(5, '0')}`;
+// The number that people see, which every shop counts for itself. A server of
+// the version before (after going back to it) sends only the id.
+export const orderNumber = (order) => `#${order.order_no ?? order.id}`;
+export const billNumber = (bill) => `#${String(bill.bill_no ?? bill.id).padStart(5, '0')}`;
 
 export const METHOD_LABEL = { cash: 'เงินสด', promptpay: 'พร้อมเพย์ / โอน' };
 export const METHOD_ICON = { cash: 'cash', promptpay: 'phone' };

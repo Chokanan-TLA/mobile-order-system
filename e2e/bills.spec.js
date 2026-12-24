@@ -86,7 +86,7 @@ test.describe('history', () => {
       bills.push(await pay(request, table, { method }));
     }
   });
-  const number = (bill) => `#${String(bill.id).padStart(5, '0')}`;
+  const number = (bill) => `#${String(bill.bill_no).padStart(5, '0')}`;
   const rows = (page) => page.locator('.bill-row');
   const search = (page) => page.getByLabel('ค้นหาบิล');
 
@@ -115,6 +115,7 @@ test.describe('history', () => {
     await rows(page).filter({ hasText: 'ประวัติเอ' }).click();
     const detail = page.getByRole('dialog', { name: `บิล ${number(bills[0])}` });
     await expect(detail).toContainText('ใบเสร็จรับเงิน (สำเนา)');
+    await expect(detail).toContainText(`เลขที่บิล ${number(bills[0])}`);
     await expect(detail).toContainText('ข้าวผัด');
     await detail.getByRole('button', { name: 'พิมพ์ซ้ำ' }).click();
     await expect.poll(() => page.evaluate(() => window.prints)).toEqual(['print-bill']);

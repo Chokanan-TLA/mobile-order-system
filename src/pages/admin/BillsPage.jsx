@@ -44,7 +44,7 @@ export default function BillsPage() {
     setLoadingMore(false);
   };
   const onVoided = (bill) => {
-    toast(`ยกเลิกบิล ${billNumber(bill.id)} แล้ว`);
+    toast(`ยกเลิกบิล ${billNumber(bill)} แล้ว`);
     setOpened(bill);
     setData(({ summary, ...d }) => ({
       ...d,
@@ -89,7 +89,7 @@ export default function BillsPage() {
             {data.bills.map((b) => (
               <li key={b.id}>
                 <button className={`card bill-row ${b.voided_at ? 'voided' : ''}`} onClick={() => setOpened(b)}>
-                  <strong className="bill-no">{billNumber(b.id)}</strong>
+                  <strong className="bill-no">{billNumber(b)}</strong>
                   <span className="bill-table one-line">{b.table_name}</span>
                   <span className="bill-meta muted small">{dateTime(b.paid_at)} · {METHOD_LABEL[b.payment_method] ?? b.payment_method}</span>
                   <span className="bill-state">{b.voided_at && <span className="tag void">ยกเลิกแล้ว</span>}</span>
