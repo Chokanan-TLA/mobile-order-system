@@ -4,17 +4,26 @@ import { api, baht, STATUS_LABEL, clock } from '../api.js';
 import { usePolling } from '../usePolling.js';
 import MenuImage from '../components/MenuImage.jsx';
 import PromptPayQR from '../components/PromptPayQR.jsx';
+import Modal from '../components/Modal.jsx';
 import { alertDialog } from '../components/Dialog.jsx';
+import { toast } from '../components/Toast.jsx';
+import { sumMoney } from '../../shared/money.js';
 
 const lineUnit = (item, choices) =>
-  item.price +
-  (item.options || []).reduce(
-    (s, g, gi) => s + (choices[gi] || []).reduce((a, ci) => a + (g.choices[ci]?.price || 0), 0),
-    0,
-  );
+  sumMoney([item.price, ...item.options.flatMap((g, gi) => (choices[gi] || []).map((ci) => g.choices[ci]?.price || 0))]);
 
 const describe = (item, choices) =>
-  (item.options || []).flatMap((g, gi) => (choices[gi] || []).map((ci) => g.choices[ci]?.name)).filter(Boolean);
+  item.options.flatMap((g, gi) => (choices[gi] || []).map((ci) => g.choices[ci]?.name)).filter(Boolean);
+
+// Why a line in the cart can no longer be ordered, or '' when it still can.
+// The menu may have changed since the customer put it there.
+function problemWith(line, item) {
+  if (!item) return 'ไม่มีเมนูนี้แล้ว';
+  if (!item.available) return 'หมดแล้ว';
+  const changed = line.picked && line.picked.join() !== describe(item, line.choices).join();
+  const incomplete = item.options.some((g, gi) => g.required && !line.choices[gi]?.length);
+  return changed || incomplete ? 'ตัวเลือกของเมนูนี้เปลี่ยนไป กรุณาลบแล้วเลือกใหม่' : '';
+}
 
 export default function Order() {
   const { token } = useParams();
@@ -33,7 +42,6 @@ export default function Order() {
   const [orders, setOrders] = useState([]);
   const [requests, setRequests] = useState([]);
   const [sending, setSending] = useState(false);
-  const [toast, setToast] = useState('');
   const sectionRefs = useRef({});
 
   useEffect(() => {
@@ -53,28 +61,29 @@ export default function Order() {
     if (view === 'bill') setBill(await api(`/tables/${token}/bill`));
   }, 4000, [table, token]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(''), 2500);
-    return () => clearTimeout(t);
-  }, [toast]);
+  // Dishes sell out while a customer is choosing.
+  const refreshMenu = () => api('/menu').then(setMenu).catch(() => {});
+  usePolling(refreshMenu, 30_000, [token]);
 
   const itemsById = useMemo(() => new Map((menu?.items || []).map((i) => [i.id, i])), [menu]);
   const cartLines = cart
     .map((l) => ({ ...l, item: itemsById.get(l.menuItemId) }))
-    .filter((l) => l.item);
+    .map((l) => ({ ...l, problem: problemWith(l, l.item) }));
+  const blocked = cartLines.some((l) => l.problem);
   const cartCount = cartLines.reduce((s, l) => s + l.qty, 0);
-  const cartTotal = cartLines.reduce((s, l) => s + lineUnit(l.item, l.choices) * l.qty, 0);
+  const cartTotal = sumMoney(cartLines.map((l) => (l.problem ? 0 : lineUnit(l.item, l.choices) * l.qty)));
   const activeOrders = orders.filter((o) => !['served', 'cancelled'].includes(o.status)).length;
-  const billTotal = orders.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + o.total, 0);
+  const billTotal = sumMoney(orders.filter((o) => o.status !== 'cancelled').map((o) => o.total));
 
   if (error) return <div className="center-msg"><h2>ขออภัย</h2><p>{error}</p><p className="muted">กรุณาสแกน QR Code ที่โต๊ะอีกครั้ง หรือแจ้งพนักงาน</p></div>;
   if (!menu || !table) return <div className="center-msg"><div className="spinner" /></div>;
 
-  const addToCart = (line) => {
-    setCart((c) => [...c, { ...line, key: crypto.randomUUID?.() ?? String(Math.random()) }]);
+  const addToCart = (item, line) => {
+    // The names tell later which dish this was, and whether its options changed.
+    const seen = { menuItemId: item.id, name: item.name, picked: describe(item, line.choices) };
+    setCart((c) => [...c, { ...line, ...seen, key: crypto.randomUUID?.() ?? String(Math.random()) }]);
     setPicking(null);
-    setToast(`เพิ่ม ${itemsById.get(line.menuItemId)?.name} ลงตะกร้าแล้ว`);
+    toast(`เพิ่ม ${item.name} ลงตะกร้าแล้ว`);
   };
   const setQty = (key, qty) => setCart((c) => (qty <= 0 ? c.filter((l) => l.key !== key) : c.map((l) => (l.key === key ? { ...l, qty } : l))));
 
@@ -91,26 +100,31 @@ export default function Order() {
       setCart([]);
       setOrders(await api(`/tables/${token}/orders`));
       setView('orders');
-      setToast('ส่งออเดอร์เข้าครัวแล้ว');
+      toast('ส่งออเดอร์เข้าครัวแล้ว');
     } catch (e) {
       alertDialog(e.message);
-      api('/menu').then(setMenu).catch(() => {});
+      refreshMenu();
     } finally {
       setSending(false);
     }
   };
 
   const pending = (type) => requests.some((r) => r.type === type);
+  const billOnItsWay = requests.some((r) => r.type === 'bill' && r.status === 'done'); // staff have seen it
   const callStaff = async (type) => {
     if (pending(type)) return;
     try {
       const r = await api(`/tables/${token}/requests`, { method: 'POST', body: { type } });
       setRequests((rs) => (rs.some((x) => x.id === r.id) ? rs : [...rs, r]));
       if (type === 'bill') setBillSent(true);
-      else setToast('เรียกพนักงานแล้ว กรุณารอสักครู่');
+      else toast('เรียกพนักงานแล้ว กรุณารอสักครู่');
     } catch (e) {
       alertDialog(e.message);
     }
+  };
+  const openCart = () => {
+    setView('cart');
+    refreshMenu();
   };
   // Show the bill so the customer can check it before asking for it.
   const openBill = async () => {
@@ -154,24 +168,26 @@ export default function Order() {
         <>
           <nav className="cat-tabs">
             {grouped.map((c) => (
-              <button key={c.id} className={activeCat === c.id ? 'active' : ''} onClick={() => scrollTo(c.id)}>{c.name}</button>
+              <button key={c.id} className={activeCat === c.id ? 'active' : ''} aria-current={activeCat === c.id || undefined} onClick={() => scrollTo(c.id)}>{c.name}</button>
             ))}
           </nav>
           <main className="menu-list">
             {grouped.map((c) => (
               <section key={c.id} ref={(el) => (sectionRefs.current[c.id] = el)}>
                 <h2>{c.name}</h2>
-                {c.items.map((item) => (
-                  <button key={item.id} className={`menu-card ${item.available ? '' : 'soldout'}`} disabled={!item.available} onClick={() => setPicking(item)}>
-                    <MenuImage src={item.image_url} name={item.name} />
-                    <div className="menu-info">
-                      <div className="menu-name">{item.name}</div>
-                      {item.description && <div className="muted small clamp">{item.description}</div>}
-                      <div className="menu-price">{item.available ? baht(item.price) : 'หมดชั่วคราว'}</div>
-                    </div>
-                    {item.available && <span className="add-btn">+</span>}
-                  </button>
-                ))}
+                <div className="menu-grid">
+                  {c.items.map((item) => (
+                    <button key={item.id} className={`menu-card ${item.available ? '' : 'soldout'}`} disabled={!item.available} onClick={() => setPicking(item)}>
+                      <MenuImage src={item.image_url} name={item.name} />
+                      <div className="menu-info">
+                        <div className="menu-name">{item.name}</div>
+                        {item.description && <div className="muted small clamp">{item.description}</div>}
+                        <div className="menu-price">{item.available ? baht(item.price) : 'หมดชั่วคราว'}</div>
+                      </div>
+                      {item.available && <span className="add-btn" aria-hidden="true">+</span>}
+                    </button>
+                  ))}
+                </div>
               </section>
             ))}
           </main>
@@ -191,11 +207,15 @@ export default function Order() {
               <ul className="plain">
                 {o.items.map((it) => (
                   <li key={it.id} className="row between">
-                    <span>{it.qty}× {it.name}{it.options.length > 0 && <span className="muted small"> ({it.options.map((x) => x.choice).join(', ')})</span>}</span>
+                    <span>
+                      {it.qty}× {it.name}{it.options.length > 0 && <span className="muted small"> ({it.options.map((x) => x.choice).join(', ')})</span>}
+                      {it.note && <span className="my-note">หมายเหตุ: {it.note}</span>}
+                    </span>
                     <span>{baht(it.line_total)}</span>
                   </li>
                 ))}
               </ul>
+              {o.note && <span className="my-note">หมายเหตุ: {o.note}</span>}
             </div>
           ))}
           {orders.length > 0 && (
@@ -207,96 +227,102 @@ export default function Order() {
 
       {cartCount > 0 && view !== 'cart' && (
         <div className="cart-bar">
-          <button className="btn primary block" onClick={() => setView('cart')}>
+          <button className="btn primary block" onClick={openCart}>
             <span className="badge">{cartCount}</span> ดูตะกร้า <span className="push">{baht(cartTotal)}</span>
           </button>
         </div>
       )}
 
       {view === 'cart' && (
-        <div className="sheet-backdrop" onClick={() => setView('menu')}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="row between"><h2>ตะกร้าของฉัน</h2><button className="btn ghost" onClick={() => setView('menu')}>ปิด</button></div>
-            {cartLines.length === 0 && <p className="muted">ตะกร้าว่าง</p>}
-            {cartLines.map((l) => (
-              <div key={l.key} className="cart-line">
-                <div className="grow">
-                  <div>{l.item.name}</div>
-                  <div className="muted small">{describe(l.item, l.choices).join(', ')}{l.note && ` · หมายเหตุ: ${l.note}`}</div>
-                  <div className="small">{baht(lineUnit(l.item, l.choices) * l.qty)}</div>
-                </div>
-                <Stepper value={l.qty} onChange={(q) => setQty(l.key, q)} />
-              </div>
-            ))}
-            <div className="row between total"><span>รวม</span><strong>{baht(cartTotal)}</strong></div>
-            <button className="btn primary block" disabled={!cartLines.length || sending} onClick={submit}>
-              {sending ? 'กำลังส่ง...' : 'ยืนยันสั่งอาหาร'}
+        <Modal
+          title="ตะกร้าของฉัน"
+          onClose={() => setView('menu')}
+          footer={(
+            <button type="button" className="btn primary block" disabled={!cartLines.length || blocked || sending} onClick={submit}>
+              {sending ? 'กำลังส่ง...' : blocked ? 'ลบรายการที่สั่งไม่ได้ออกก่อน' : 'ยืนยันสั่งอาหาร'}
             </button>
-          </div>
-        </div>
+          )}
+        >
+          {cartLines.length === 0 && <p className="muted">ตะกร้าว่าง</p>}
+          {cartLines.map((l) => (
+            <div key={l.key} className={`cart-line ${l.problem ? 'blocked' : ''}`}>
+              <div className="grow">
+                <div className="cart-name">{l.item?.name ?? l.name ?? 'เมนูที่เลิกขายแล้ว'}</div>
+                <div className="muted small">
+                  {(l.picked ?? describe(l.item ?? { options: [] }, l.choices)).join(', ')}{l.note && ` · หมายเหตุ: ${l.note}`}
+                </div>
+                {l.problem ? <div className="cart-problem">{l.problem}</div> : <div className="small">{baht(lineUnit(l.item, l.choices) * l.qty)}</div>}
+              </div>
+              {l.problem
+                ? <button type="button" className="btn ghost danger" aria-label={`ลบ ${l.item?.name ?? l.name ?? ''} ออกจากตะกร้า`} onClick={() => setQty(l.key, 0)}>ลบ</button>
+                : <Stepper value={l.qty} onChange={(q) => setQty(l.key, q)} />}
+            </div>
+          ))}
+          <div className="row between total"><span>รวม</span><strong>{baht(cartTotal)}</strong></div>
+        </Modal>
       )}
 
       {view === 'bill' && (
-        <div className="sheet-backdrop" onClick={() => setView('menu')}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="row between"><h2>บิลค่าอาหาร · {table.name}</h2><button className="btn ghost" onClick={() => setView('menu')}>ปิด</button></div>
-            {!bill && <div className="spinner" />}
-            {bill && (
-              <>
-                {pending('bill') && (
-                  <div className="bill-banner">🧾 เรียกเช็คบิลแล้ว กรุณารอพนักงานสักครู่ หรือติดต่อเคาน์เตอร์</div>
-                )}
-                <div className="muted small">รายการอาหารที่สั่ง ({bill.items.reduce((s, l) => s + l.qty, 0)}) · กรุณาตรวจสอบรายการก่อนเรียกเช็คบิล</div>
-                {bill.items.length === 0 && <p className="muted center">ยังไม่มีรายการอาหาร</p>}
-                <ul className="plain bill-lines">
-                  {bill.items.map((l, i) => (
-                    <li key={i}>
-                      <span className="qty">{l.qty}×</span>
-                      <span className="grow">
-                        {l.name}
-                        {l.options.length > 0 && <div className="muted small">{l.options.map((x) => x.choice).join(', ')}</div>}
-                      </span>
-                      <span>{baht(l.line_total)}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="row between total"><span>รวมทั้งหมด</span><strong className="brand">{baht(bill.total)}</strong></div>
-                {pending('bill') && bill.payment && (
-                  <>
-                    <PromptPayQR payment={bill.payment} fileName={`promptpay-${table.name}-${bill.total}.png`} />
-                    <p className="small muted center">
-                      สแกนจากมือถือเครื่องนี้: กด "บันทึกรูป QR" แล้วเปิดแอปธนาคาร → สแกน → เลือกรูปจากอัลบั้ม
-                      <br />โอนแล้วกรุณาแจ้งพนักงาน หรือแสดงสลิป
-                    </p>
-                  </>
-                )}
-                {!pending('bill') && bill.payment && (
-                  <p className="small muted">ชำระได้ทั้งเงินสด และสแกนจ่ายพร้อมเพย์ (QR จะแสดงหลังกดเรียกเช็คบิล)</p>
-                )}
-                {pending('bill') ? (
-                  <button className="btn ghost block" onClick={() => setView('menu')}>กลับไปที่เมนู</button>
-                ) : (
-                  <button className="btn primary block" disabled={!bill.items.length} onClick={() => callStaff('bill')}>ยืนยันเรียกเช็คบิล</button>
-                )}
-              </>
-            )}
-          </div>
-        </div>
+        <Modal
+          title={`บิลค่าอาหาร · ${table.name}`}
+          onClose={() => setView('menu')}
+          footer={pending('bill')
+            ? <button type="button" className="btn ghost block" onClick={() => setView('menu')}>กลับไปที่เมนู</button>
+            : <button type="button" className="btn primary block" disabled={!bill?.items.length} onClick={() => callStaff('bill')}>ยืนยันเรียกเช็คบิล</button>}
+        >
+          {!bill && <div className="spinner" />}
+          {bill && (
+            <>
+              {pending('bill') && (
+                <div className="bill-banner">
+                  🧾 {billOnItsWay ? 'พนักงานรับทราบแล้ว กำลังมาเช็คบิลที่โต๊ะ' : 'เรียกเช็คบิลแล้ว กรุณารอพนักงานสักครู่ หรือติดต่อเคาน์เตอร์'}
+                </div>
+              )}
+              <div className="muted small">รายการอาหารที่สั่ง ({bill.items.reduce((s, l) => s + l.qty, 0)}) · กรุณาตรวจสอบรายการก่อนเรียกเช็คบิล</div>
+              {bill.items.length === 0 && <p className="muted center">ยังไม่มีรายการอาหาร</p>}
+              <ul className="plain bill-lines">
+                {bill.items.map((l, i) => (
+                  <li key={i}>
+                    <span className="qty">{l.qty}×</span>
+                    <span className="grow">
+                      {l.name}
+                      {l.options.length > 0 && <div className="muted small">{l.options.map((x) => x.choice).join(', ')}</div>}
+                    </span>
+                    <span>{baht(l.line_total)}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="row between total"><span>รวมทั้งหมด</span><strong className="brand">{baht(bill.total)}</strong></div>
+              {pending('bill') && bill.payment && (
+                <>
+                  <PromptPayQR payment={bill.payment} fileName={`promptpay-${table.name}-${bill.total}.png`} />
+                  <p className="small muted center">
+                    สแกนจากมือถือเครื่องนี้: กด "บันทึกรูป QR" แล้วเปิดแอปธนาคาร → สแกน → เลือกรูปจากอัลบั้ม
+                    <br />โอนแล้วกรุณาแจ้งพนักงาน หรือแสดงสลิป
+                  </p>
+                </>
+              )}
+              {!pending('bill') && bill.payment && (
+                <p className="small muted">ชำระได้ทั้งเงินสด และสแกนจ่ายพร้อมเพย์ (QR จะแสดงหลังกดเรียกเช็คบิล)</p>
+              )}
+            </>
+          )}
+        </Modal>
       )}
 
       {billSent && (
-        <div className="modal-backdrop" onClick={() => setBillSent(false)}>
-          <div className="modal popup" onClick={(e) => e.stopPropagation()}>
-            <div className="popup-icon">🧾</div>
-            <h2>เรียกเช็คบิลแล้ว</h2>
-            <p className="muted">พนักงานจะติดต่อคุณในอีกสักครู่{bill?.payment ? ' หรือสแกน QR พร้อมเพย์ในบิลเพื่อชำระได้เลย' : ''}</p>
-            <button className="btn primary block" onClick={() => setBillSent(false)}>ตกลง</button>
-          </div>
-        </div>
+        <Modal
+          className="popup"
+          title="เรียกเช็คบิลแล้ว"
+          onClose={() => setBillSent(false)}
+          footer={<button type="button" className="btn primary block" data-autofocus onClick={() => setBillSent(false)}>ตกลง</button>}
+        >
+          <div className="popup-icon">🧾</div>
+          <p className="muted">พนักงานจะติดต่อคุณในอีกสักครู่{bill?.payment ? ' หรือสแกน QR พร้อมเพย์ในบิลเพื่อชำระได้เลย' : ''}</p>
+        </Modal>
       )}
 
       {picking && <ItemPicker item={picking} onClose={() => setPicking(null)} onAdd={addToCart} />}
-      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
@@ -304,9 +330,9 @@ export default function Order() {
 function Stepper({ value, onChange, min = 0 }) {
   return (
     <div className="stepper">
-      <button onClick={() => onChange(Math.max(min, value - 1))} aria-label="ลด">−</button>
+      <button type="button" onClick={() => onChange(Math.max(min, value - 1))} aria-label="ลด">−</button>
       <span>{value}</span>
-      <button onClick={() => onChange(Math.min(99, value + 1))} aria-label="เพิ่ม">+</button>
+      <button type="button" onClick={() => onChange(Math.min(99, value + 1))} aria-label="เพิ่ม">+</button>
     </div>
   );
 }
@@ -332,41 +358,44 @@ function ItemPicker({ item, onClose, onAdd }) {
   const missing = groups.find((g, gi) => g.required && !(choices[gi] || []).length);
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
-        <MenuImage className="sheet-img" src={item.image_url} placeholder={false} />
-        <div className="row between"><h2>{item.name}</h2><strong>{baht(item.price)}</strong></div>
-        {item.description && <p className="muted">{item.description}</p>}
-        {groups.map((g, gi) => (
-          <fieldset key={gi} className="opt-group">
-            <legend>
-              {g.name}{' '}
-              <span className={`tag ${g.required ? 'req' : ''}`}>{g.required ? 'ต้องเลือก' : 'ไม่บังคับ'}</span>
-              {g.max > 1 && <span className="muted small"> เลือกได้สูงสุด {g.max}</span>}
-            </legend>
-            {g.choices.map((c, ci) => {
-              const on = (choices[gi] || []).includes(ci);
-              return (
-                <label key={ci} className={`opt ${on ? 'on' : ''}`}>
-                  <input type={g.max === 1 ? 'radio' : 'checkbox'} name={`g${gi}`} checked={on} onChange={() => toggle(gi, ci)} onClick={() => g.max === 1 && !g.required && on && toggle(gi, ci)} />
-                  <span className="grow">{c.name}</span>
-                  {c.price > 0 && <span className="muted">+{baht(c.price)}</span>}
-                </label>
-              );
-            })}
-          </fieldset>
-        ))}
-        <label className="field">
-          <span>หมายเหตุถึงครัว</span>
-          <input value={note} maxLength={200} placeholder="เช่น ไม่ใส่ผักชี" onChange={(e) => setNote(e.target.value)} />
-        </label>
-        <div className="row between">
+    <Modal
+      title={item.name}
+      onClose={onClose}
+      footer={(
+        <>
           <Stepper value={qty} min={1} onChange={setQty} />
-          <button className="btn primary" disabled={!!missing} onClick={() => onAdd({ menuItemId: item.id, qty, choices, note: note.trim() })}>
+          <button type="button" className="btn primary grow" disabled={!!missing} onClick={() => onAdd(item, { qty, choices, note: note.trim() })}>
             {missing ? `เลือก${missing.name}` : `เพิ่มลงตะกร้า ${baht(lineUnit(item, choices) * qty)}`}
           </button>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    >
+      <MenuImage className="picker-img" src={item.image_url} placeholder={false} />
+      <div className="menu-price">{baht(item.price)}</div>
+      {item.description && <p className="muted">{item.description}</p>}
+      {groups.map((g, gi) => (
+        <fieldset key={gi} className="opt-group">
+          <legend>
+            {g.name}{' '}
+            <span className={`tag ${g.required ? 'req' : ''}`}>{g.required ? 'ต้องเลือก' : 'ไม่บังคับ'}</span>
+            {g.max > 1 && <span className="muted small"> เลือกได้สูงสุด {g.max}</span>}
+          </legend>
+          {g.choices.map((c, ci) => {
+            const on = (choices[gi] || []).includes(ci);
+            return (
+              <label key={ci} className={`opt ${on ? 'on' : ''}`}>
+                <input type={g.max === 1 ? 'radio' : 'checkbox'} name={`g${gi}`} checked={on} onChange={() => toggle(gi, ci)} onClick={() => g.max === 1 && !g.required && on && toggle(gi, ci)} />
+                <span className="grow">{c.name}</span>
+                {c.price > 0 && <span className="muted">+{baht(c.price)}</span>}
+              </label>
+            );
+          })}
+        </fieldset>
+      ))}
+      <label className="field">
+        <span>หมายเหตุถึงครัว</span>
+        <input value={note} maxLength={200} placeholder="เช่น ไม่ใส่ผักชี" onChange={(e) => setNote(e.target.value)} />
+      </label>
+    </Modal>
   );
 }

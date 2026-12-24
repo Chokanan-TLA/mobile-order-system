@@ -1,0 +1,89 @@
+import { test as base, expect } from '@playwright/test';
+import { startSite } from './server.js';
+
+export { expect };
+
+// Every worker process runs the site on its own port and database, so test
+// files can run at the same time without seeing each other's orders.
+export const test = base.extend({
+  site: [async ({}, use) => { // eslint-disable-line no-empty-pattern
+    const site = await startSite();
+    await use(site.url);
+    site.close();
+  }, { scope: 'worker' }],
+  baseURL: ({ site }, use) => use(site),
+});
+
+const headers = { 'x-admin-pin': '1234' };
+
+// Calls the API as staff, to prepare data for a test.
+export async function api(request, method, path, data) {
+  const res = await request.fetch(`/api${path}`, { method, headers, data });
+  expect(res.ok(), `${method} ${path} -> ${res.status()}`).toBe(true);
+  return res.json();
+}
+
+export async function newTable(request, name) {
+  return api(request, 'POST', '/admin/tables', { name });
+}
+
+// Orders `qty` of a menu item, taking the first choice of every required group.
+export async function order(request, table, itemName, qty = 1, extra = {}) {
+  const { items } = await api(request, 'GET', '/menu');
+  const item = items.find((i) => i.name === itemName);
+  const choices = Object.fromEntries(item.options.map((g, i) => [i, g.required ? [0] : []]));
+  return api(request, 'POST', '/orders', { tableToken: table.token, items: [{ menuItemId: item.id, qty, choices, ...extra }] });
+}
+
+export const setStatus = (request, { id }, status) => api(request, 'PATCH', `/orders/${id}/status`, { status });
+
+// A customer calls the staff ('waiter') or asks for the bill ('bill').
+export const callStaff = (request, table, type) => api(request, 'POST', `/tables/${table.token}/requests`, { type });
+
+// Takes the payment of a table and returns the saved bill.
+export const pay = (request, table, data = { method: 'cash' }) => api(request, 'POST', `/admin/tables/${table.id}/checkout`, data);
+
+// For tests that count things: no calls, no unpaid orders and nothing left in
+// the kitchen from the tests before.
+export async function emptyRestaurant(request) {
+  for (const t of await api(request, 'GET', '/admin/tables')) await api(request, 'POST', `/admin/tables/${t.id}/clear`);
+  for (const o of await api(request, 'GET', '/kitchen/orders')) await setStatus(request, o, 'served');
+}
+
+// Opens a staff page, already signed in.
+export async function openAdmin(page, path = '/admin') {
+  await page.addInitScript(() => localStorage.setItem('staff-pin', '1234'));
+  await page.goto(path);
+}
+
+// Goes to one of the back office's tabs.
+export const openTab = (page, name) => page.locator('.admin-nav').getByRole('link', { name }).click();
+
+// The staff pages ask for news every few seconds, and right away when somebody
+// comes back to them.
+export const refresh = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+// Notes what is printed instead of opening the print window: the class of the
+// page says which part goes on paper.
+export const catchPrints = (page) => page.addInitScript(() => {
+  window.prints = [];
+  window.print = () => { window.prints.push(document.body.className); };
+});
+
+// How far the page, or a window over it, can be scrolled sideways; 0 = everything fits.
+export const pageOverflow = (page) => page.evaluate(() =>
+  Math.max(...[document.documentElement, ...document.querySelectorAll('.modal-body')].map((el) => el.scrollWidth - el.clientWidth)));
+
+// Everything on the page a finger can press that is less than 44px high.
+export const smallTargets = (page) => page.evaluate(() => {
+  // A window that is still opening is a little smaller; skip to the end of that.
+  document.getAnimations().filter((a) => a.effect.getTiming().iterations !== Infinity).forEach((a) => a.finish());
+  const fields = 'button, a, select, textarea, input:not([type=file])';
+  return [...document.querySelectorAll(fields)]
+    // The whole label reacts to a tap, not only the little box in it.
+    .map((el) => (el.matches('[type=checkbox], [type=radio]') ? el.closest('label') : el))
+    .filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
+    .map((el) => [el.getAttribute('aria-label') || el.textContent.trim() || el.placeholder, el.getBoundingClientRect().height])
+    .filter(([, height]) => height < 43.9)
+    .map(([name, height]) => `${name}: ${Math.round(height)}px`);
+});

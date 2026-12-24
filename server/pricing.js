@@ -1,3 +1,5 @@
+import { round2 } from '../shared/money.js';
+
 // Validates a cart line against the menu item definition and computes the price
 // on the server, so the client can never set its own prices.
 // line: { menuItemId, qty, choices: { [groupIndex]: [choiceIndex, ...] }, note }
@@ -26,7 +28,7 @@ export function priceLine(item, line) {
   });
 
   const note = String(line.note ?? '').slice(0, 200);
-  return { menu_item_id: item.id, name: item.name, unit_price: unit, qty, options, note, line_total: unit * qty };
+  return { menu_item_id: item.id, name: item.name, unit_price: round2(unit), qty, options, note, line_total: round2(unit * qty) };
 }
 
 export function httpError(status, message) {
