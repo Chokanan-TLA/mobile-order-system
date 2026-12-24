@@ -7,18 +7,21 @@ export default function StaffGate({ title, children }) {
   const [pin, setPinInput] = useState('');
   const [error, setError] = useState('');
 
-  const check = async () => {
+  const signIn = async (staffPin) => {
+    setPin(staffPin);
     try {
       await api('/staff/login', { method: 'POST', staff: true });
       setOk(true);
-    } catch {
-      setPin('');
+      setError('');
+    } catch (e) {
+      if (e.status === 401) setPin(''); // a bad connection does not sign this device out
+      setError(e.message);
       setOk(false);
     }
   };
 
   useEffect(() => {
-    if (getPin()) check();
+    if (getPin()) signIn(getPin());
     else setOk(false);
   }, []);
 
@@ -27,25 +30,11 @@ export default function StaffGate({ title, children }) {
 
   return (
     <div className="center-msg">
-      <form
-        className="pin-box"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setPin(pin);
-          try {
-            await api('/staff/login', { method: 'POST', staff: true });
-            setOk(true);
-            setError('');
-          } catch (err) {
-            setPin('');
-            setError(err.message);
-          }
-        }}
-      >
+      <form className="pin-box" onSubmit={(e) => { e.preventDefault(); signIn(pin); }}>
         <h2>{title}</h2>
         <p className="muted">ใส่ PIN พนักงาน</p>
-        <input type="password" inputMode="numeric" autoFocus value={pin} onChange={(e) => setPinInput(e.target.value)} />
-        {error && <p className="error">{error}</p>}
+        <input type="password" inputMode="numeric" aria-label="PIN พนักงาน" autoFocus value={pin} onChange={(e) => setPinInput(e.target.value)} />
+        {error && <p className="error" role="alert">{error}</p>}
         <button className="btn primary block">เข้าสู่ระบบ</button>
       </form>
     </div>

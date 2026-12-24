@@ -77,9 +77,13 @@ test('table can call a waiter / ask for the bill, staff can acknowledge', async 
   assert.ok(mine);
   assert.equal((await fetch(`${base}/staff/requests`)).status, 401);
 
+  // Acknowledged: no alert any more, but the customer still sees that the bill
+  // is on its way.
   await fetch(`${base}/staff/requests/${mine.id}`, { method: 'PATCH', headers: staff, body: '{}' });
-  const left = await (await fetch(`${base}/tables/${token}/requests`)).json();
-  assert.equal(left.length, 0);
+  const left = await (await fetch(`${base}/staff/requests`, { headers: staff })).json();
+  assert.equal(left.some((r) => r.id === mine.id), false);
+  const forCustomer = await (await fetch(`${base}/tables/${token}/requests`)).json();
+  assert.deepEqual(forCustomer.map((r) => [r.type, r.status]), [['bill', 'done']]);
 });
 
 test('staff endpoints need the PIN', async () => {

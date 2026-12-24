@@ -5,3 +5,5 @@ dist
 .env.local
 .vercel
 *.log
+test-results
+playwright-report
