@@ -96,11 +96,6 @@ const inTheirCategory = (item) => async (mine, theirs, method, path) => {
   const body = { name: 'ของแปลก', price: 1, category_id: theirs.category.id };
   assert.equal((await as(mine.shop, method, path.replace(':id', item && mine.item.id), body)).status, 404);
 };
-// Pages from before there were shops: the first shop, whoever asks.
-const firstShop = (path) => async (mine, theirs) => {
-  const { text } = await as(mine.shop, 'GET', path);
-  assert.ok(text.includes(FIRST.mark) && !text.includes(SECOND.mark));
-};
 // Signs somebody of the own shop in, and that is the shop they are in then.
 const signsIn = (cookie, body) => async (mine, theirs, method, path) => {
   const res = await send(cookie(mine), method, path, body(mine, theirs));
@@ -125,9 +120,9 @@ const CASES = {
   'POST /staff/shared-pin': NOT_OF_A_SHOP, // the first shop only, see accounts.test.js
   'POST /staff/setup': NOT_OF_A_SHOP, // the first shop only, see accounts.test.js
   'GET /images/:id': NOT_OF_A_SHOP, // whoever knows the address, like any picture on the web
-  'GET /menu': firstShop('/menu'),
-  'GET /shop/logo': firstShop('/shop/logo'),
-  'GET /payment/qr-image': firstShop('/payment/qr-image'),
+  // All shops together, see platform.test.js.
+  ...Object.fromEntries(['GET /', 'POST /claim', 'POST /shops', 'PUT /shops/:id/slug', 'PUT /shops/:id/status', 'POST /shops/:id/link', 'POST /shops/:id/view']
+    .map((address) => [address.replace(' ', ' /platform'), NOT_OF_A_SHOP])),
 
   'GET /shops/:shop/logo': picture('logo'),
   'GET /shops/:shop/qr-image': picture('qr-image'),
@@ -251,7 +246,7 @@ const CASES = {
 
 test('every address of the API is tried across shops', () => {
   const nested = (router) => router.stack.filter((layer) => layer.handle.stack && !layer.route).map((layer) => layer.handle);
-  assert.deepEqual(Object.values(routers).flatMap(nested), [routers['/admin']], 'a router this test does not know');
+  assert.deepEqual(Object.values(routers).flatMap(nested), [routers['/admin'], routers['/platform']], 'a router this test does not know');
   const addresses = Object.entries(routers).flatMap(([start, router]) =>
     router.stack.filter((layer) => layer.route).flatMap(({ route }) =>
       Object.keys(route.methods).map((method) => `${method.toUpperCase()} ${start}${route.path}`)));
@@ -368,7 +363,7 @@ test('staff who are not signed in get nothing, whatever shop they ask for', asyn
   for (const [address, check] of Object.entries(CASES)) {
     const [method, path] = address.split(' ');
     if (WITHOUT_SESSION.includes(path)) continue;
-    if (!/^\/(admin|kitchen|staff)/.test(path) && !path.endsWith('/status')) continue;
+    if (!/^\/(admin|kitchen|staff|platform)/.test(path) && !path.endsWith('/status')) continue;
     const res = await fetch(`${base()}${path.replace(':id', t.id)}?shop_id=2&shop=2`, {
       method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify({ shop_id: 2, ids: [item.id] }),
     });

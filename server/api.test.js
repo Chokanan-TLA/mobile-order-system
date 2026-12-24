@@ -23,7 +23,7 @@ test('customer can order and kitchen sees it, prices computed on server', async 
   const tables = await (await fetch(`${base}/admin/tables`, { headers: staff })).json();
   const token = tables[0].token;
 
-  const menu = await (await fetch(`${base}/menu`)).json();
+  const menu = await (await fetch(`${base}/admin/menu`, { headers: staff })).json();
   const kaprao = menu.items.find((i) => i.name === 'ข้าวกะเพรา'); // 60 + options
 
   // missing required option -> 400
@@ -93,7 +93,7 @@ test('staff endpoints need somebody who is signed in', async () => {
 });
 
 test('unavailable item cannot be ordered', async () => {
-  const menu = await (await fetch(`${base}/menu`)).json();
+  const menu = await (await fetch(`${base}/admin/menu`, { headers: staff })).json();
   const water = menu.items.find((i) => i.name === 'น้ำเปล่า');
   await fetch(`${base}/admin/items/${water.id}/available`, { method: 'PATCH', headers: staff, body: JSON.stringify({ available: false }) });
   const tables = await (await fetch(`${base}/admin/tables`, { headers: staff })).json();
@@ -107,7 +107,7 @@ test('unavailable item cannot be ordered', async () => {
 test('bill request shows on tables, checkout saves the bill and clears the table', async () => {
   const tables = await (await fetch(`${base}/admin/tables`, { headers: staff })).json();
   const t = tables[3];
-  const menu = await (await fetch(`${base}/menu`)).json();
+  const menu = await (await fetch(`${base}/admin/menu`, { headers: staff })).json();
   const tea = menu.items.find((i) => i.name === 'ชาไทยเย็น'); // 45, sweet + size required
   const order = (qty) => fetch(`${base}/orders`, {
     method: 'POST', headers: json,
@@ -157,7 +157,7 @@ test('PromptPay settings put a QR with the bill amount on the bill', async () =>
   // Not set up yet: no payment on the bill
   const tables = await (await fetch(`${base}/admin/tables`, { headers: staff })).json();
   const t = tables[4];
-  const menu = await (await fetch(`${base}/menu`)).json();
+  const menu = await (await fetch(`${base}/admin/menu`, { headers: staff })).json();
   const water = menu.items.find((i) => i.name === 'น้ำเปล่า');
   await fetch(`${base}/admin/items/${water.id}/available`, { method: 'PATCH', headers: staff, body: JSON.stringify({ available: true }) });
   const r = await fetch(`${base}/orders`, {

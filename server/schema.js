@@ -200,7 +200,7 @@ export const MIGRATIONS = [
       'CREATE UNIQUE INDEX settings_shop_key_idx ON settings(shop_id, key)',
 
       // People and what they may do, for signing in with an account of one's
-      // own instead of the shared PIN. Nothing uses these three yet.
+      // own instead of the shared PIN (accounts.js).
       `CREATE TABLE users (
         id SERIAL PRIMARY KEY,
         name TEXT NOT NULL,
@@ -316,6 +316,17 @@ export const MIGRATIONS = [
       )`,
       // Wrong passwords and PINs (tries.js). name = hash of what was tried.
       'CREATE TABLE sign_in_tries (name TEXT PRIMARY KEY, tries INTEGER NOT NULL, until TIMESTAMPTZ NOT NULL)',
+    ],
+  },
+  {
+    // More than one shop. From here on every row has to say whose it is: with the
+    // default of 005 it would end up in the first shop when that is forgotten.
+    id: '010-platform',
+    busy: [...SHOP_TABLES, 'shops', 'sessions'],
+    sql: [
+      ...SHOP_TABLES.map((table) => `ALTER TABLE ${table} ALTER COLUMN shop_id DROP DEFAULT`),
+      // The shop of somebody else that a platform admin is looking at (platform.js).
+      'ALTER TABLE sessions ADD COLUMN viewing_shop_id INTEGER REFERENCES shops(id), ADD COLUMN viewing_until TIMESTAMPTZ',
     ],
   },
 ];
