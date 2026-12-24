@@ -21,7 +21,7 @@ const matches = (item, { text, category, status }) =>
   && (status === 'all' || item.available === (status === 'on'));
 
 export default function MenuPage() {
-  const { data: menu, setData: setMenu, error, reload } = useLoad('/menu');
+  const { data: menu, setData: setMenu, error, reload } = useLoad('/admin/menu');
   const [filter, setFilter] = useState(NO_FILTER);
   const [editing, setEditing] = useState(null);
   if (!menu) return <><h2>เมนูทั้งหมด</h2><Loading error={error} onRetry={reload}><Skeleton className="item-list" count={7} height={74} /></Loading></>;

@@ -132,7 +132,7 @@ test.describe('tablet', () => {
   test.use({ viewport: { width: 768, height: 600 } });
 
   test('item names stay on one line and the header stays in view', async ({ page, request }) => {
-    const { categories } = await api(request, 'GET', '/menu');
+    const { categories } = await api(request, 'GET', '/admin/menu');
     const long = await api(request, 'POST', '/admin/items', { name: 'ข้าวกะเพราหมูกรอบไข่ดาวพิเศษราดน้ำจิ้มซีฟู้ดสูตรคุณยาย', price: 120, category_id: categories[0].id });
     await openAdmin(page);
     const nameHeight = async (name) => (await page.locator('.item-row').getByText(name, { exact: true }).boundingBox()).height;

@@ -38,7 +38,7 @@ test('the switch takes an item off sale right away, also for the customer', asyn
   await onSale.click();
   await expect(onSale).not.toBeChecked();
   await expect(onSale).toHaveText('หมด');
-  await expect.poll(async () => (await api(request, 'GET', '/menu')).items.find((i) => i.name === 'ชาไทยเย็น').available).toBe(false);
+  await expect.poll(async () => (await api(request, 'GET', '/admin/menu')).items.find((i) => i.name === 'ชาไทยเย็น').available).toBe(false);
   await page.goto(`/t/${table.token}`);
   await expect(page.getByRole('button', { name: /ชาไทยเย็น.*หมดชั่วคราว/ })).toBeDisabled();
 
@@ -79,7 +79,7 @@ test('an item is moved by dragging, and customers see the new order', async ({ p
   await page.mouse.up();
   await expect(names(page)).toHaveText(['ข', 'ค', 'ก']);
 
-  await expect.poll(async () => (await api(request, 'GET', '/menu')).items.filter((i) => i.category_id === category.id).map((i) => i.name)).toEqual(['ข', 'ค', 'ก']);
+  await expect.poll(async () => (await api(request, 'GET', '/admin/menu')).items.filter((i) => i.category_id === category.id).map((i) => i.name)).toEqual(['ข', 'ค', 'ก']);
   await page.goto(`/t/${table.token}`);
   await expect(page.locator('section').filter({ hasText: 'ลากด้วยเมาส์' }).locator('.menu-name')).toHaveText(['ข', 'ค', 'ก']);
 });

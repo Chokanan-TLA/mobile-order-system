@@ -54,7 +54,7 @@ test('an answer that did not change is not sent again', async () => {
 test('customers see the name and the logo of the shop', async () => {
   const picture = (text) => `data:image/png;base64,${Buffer.from(text).toString('base64')}`;
   assert.deepEqual((await get('/menu')).shop, { name: '', logo_url: null });
-  assert.equal((await again('/shop/logo')).status, 404);
+  assert.equal((await again('/shops/1/logo')).status, 404);
 
   assert.equal((await put('/admin/settings', { shop_name: 'ครัวบ้านสวน', logo: picture('first') })).status, 200);
   const { shop } = await get('/menu');
