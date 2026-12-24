@@ -72,7 +72,7 @@ const BASE = [
   `CREATE INDEX IF NOT EXISTS bills_paid_idx ON bills(paid_at)`,
   // 'cash' | 'promptpay'
   `ALTER TABLE bills ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'cash'`,
-  // Shop settings, one JSON value per key: 'shop', 'payment', 'payment_qr_image'
+  // Shop settings, one JSON value per key: 'shop', 'shop_logo', 'payment', 'payment_qr_image'
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value JSONB NOT NULL,
@@ -80,9 +80,10 @@ const BASE = [
   )`,
 ];
 
-// Changes to the database, each applied once and in order. Preview deployments
-// and the live site share one database, so a change must also keep the version
-// that is live right now working: add columns and tables, never rename or drop.
+// Changes to the database, each applied once and in order, on the first request
+// to a new version. The version before must keep working after them (pages that
+// are still open, going back to it): add columns and tables, never rename or
+// drop. Previews on Vercel have a database of their own.
 export const MIGRATIONS = [
   { id: '001-base', sql: BASE },
   {
@@ -146,9 +147,10 @@ export async function migrate(client) {
   });
 }
 
-// Versions before 002-order-bill saved a bill without marking its orders. They
-// may still run next to this one (see above), so this repairs their bills at
-// every start: an order placed while the bill was open belongs to that bill.
+// Versions before 002-order-bill saved a bill without marking its orders. One of
+// them can run again after this one (when going back to it), so this repairs
+// their bills at every start: an order placed while the bill was open belongs
+// to that bill.
 export const linkOldBills = (db) =>
   db.query(`
     UPDATE orders o SET bill_id = b.id FROM bills b

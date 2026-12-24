@@ -76,8 +76,6 @@ export const pageOverflow = (page) => page.evaluate(() =>
 
 // Everything on the page a finger can press that is less than 44px high.
 export const smallTargets = (page) => page.evaluate(() => {
-  // A window that is still opening is a little smaller; skip to the end of that.
-  document.getAnimations().filter((a) => a.effect.getTiming().iterations !== Infinity).forEach((a) => a.finish());
   const fields = 'button, a, select, textarea, input:not([type=file])';
   return [...document.querySelectorAll(fields)]
     // The whole label reacts to a tap, not only the little box in it.
@@ -87,3 +85,32 @@ export const smallTargets = (page) => page.evaluate(() => {
     .filter(([, height]) => height < 43.9)
     .map(([name, height]) => `${name}: ${Math.round(height)}px`);
 });
+
+// What is not as the standard at the top of styles.css asks: text in another
+// size than the six, a field an iPhone would zoom in on, and more than one main
+// button on the page or in the window on top.
+export const offStandard = (page) => page.evaluate(() => {
+  const shown = (selector, inside = document) => [...inside.querySelectorAll(selector)]
+    .filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+  const size = (el) => parseFloat(getComputedStyle(el).fontSize);
+  const texts = shown('body *').filter((el) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim()));
+  const fields = shown('select, input:not([type=checkbox], [type=radio], [type=file])');
+  const main = shown('.btn.primary', shown('[role=dialog]').at(-1));
+  return [
+    ...texts.filter((el) => ![12, 14, 16, 18, 22, 28].includes(size(el))).map((el) => `${size(el)}px: ${el.textContent}`),
+    ...fields.filter((el) => size(el) < 16).map((el) => `field of ${size(el)}px: ${el.placeholder || el.ariaLabel}`),
+    ...(main.length > 1 ? [`main buttons: ${main.map((el) => el.textContent).join(', ')}`] : []),
+  ];
+});
+
+// A picture file of this size, in the shop's orange, for an <input type="file">.
+export async function picture(page, name, width, height) {
+  const data = await page.evaluate(([w, h]) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#c2410c';
+    ctx.fillRect(0, 0, w, h);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }, [width, height]);
+  return { name, mimeType: 'image/png', buffer: Buffer.from(data, 'base64') };
+}

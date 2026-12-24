@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { baht } from '../api.js';
+import Icon from './Icon.jsx';
 
 // PromptPay QR for a bill. `payment` comes from the server:
 //   { type: 'qr', payload, amount, account_name }   -> QR with the amount filled in
@@ -23,7 +24,7 @@ export default function PromptPayQR({ payment, fileName }) {
 
   if (!payment) return null;
   return (
-    <div className="pp">
+    <div className="pp card">
       <div className="pp-title">สแกนจ่ายด้วยพร้อมเพย์</div>
       {src ? <img className="pp-qr" src={src} alt="QR พร้อมเพย์" /> : <div className="pp-qr pp-loading" />}
       {payment.type === 'qr' ? (
@@ -33,7 +34,7 @@ export default function PromptPayQR({ payment, fileName }) {
       )}
       {payment.account_name && <div className="small">ชื่อบัญชี: {payment.account_name}</div>}
       {fileName && src && (
-        <a className="btn ghost small no-print" href={src} download={fileName}>บันทึกรูป QR</a>
+        <a className="btn secondary small no-print" href={src} download={fileName}><Icon name="download" />บันทึกรูป QR</a>
       )}
     </div>
   );

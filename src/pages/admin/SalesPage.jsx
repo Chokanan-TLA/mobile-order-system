@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { baht, METHOD_LABEL, printLater, thaiDay } from '../../api.js';
+import { baht, METHOD_ICON, METHOD_LABEL, printLater, thaiDay } from '../../api.js';
 import { useLoad } from '../../useLoad.js';
+import Button from '../../components/Button.jsx';
+import Icon from '../../components/Icon.jsx';
 import Loading from '../../components/Loading.jsx';
+import Skeleton from '../../components/Skeleton.jsx';
 import SalesChart from './SalesChart.jsx';
 import SubTabs, { SALES_VIEWS } from './SubTabs.jsx';
 
@@ -61,7 +64,15 @@ export default function SalesPage() {
     }));
   }, [report]);
 
-  if (!report) return <Loading error={error} onRetry={reload} />;
+  const views = <SubTabs views={SALES_VIEWS} label="มุมมองยอดขาย" />;
+  if (!report) {
+    return (
+      <>
+        {views}
+        <Loading error={error} onRetry={reload}><Skeleton className="stat-row" count={4} height={96} /><Skeleton height={330} /><Skeleton height={240} /></Loading>
+      </>
+    );
+  }
   const { group, totals, quick, outstanding, unbilled, voided } = report;
   const change = (patch) => setPeriod((p) => ({ ...p, ...patch }));
   // From a year to its months, and from a month to its days.
@@ -74,10 +85,10 @@ export default function SalesPage() {
     <>
       <h2 className="sr-only">สรุปยอดขาย</h2>
       <div className="page-head no-print">
-        <SubTabs views={SALES_VIEWS} label="มุมมองยอดขาย" />
+        {views}
         <div className="row gap">
-          <button className="btn ghost small" onClick={() => downloadCsv(report, rows)}>ดาวน์โหลด CSV</button>
-          <button className="btn ghost small" onClick={() => printLater()}>พิมพ์รายงาน</button>
+          <Button icon="download" className="small" onClick={() => downloadCsv(report, rows)}>ดาวน์โหลด CSV</Button>
+          <Button icon="print" className="small" onClick={() => printLater()}>พิมพ์รายงาน</Button>
         </div>
       </div>
 
@@ -106,7 +117,7 @@ export default function SalesPage() {
 
       {error && <Loading error={error} onRetry={reload} />}
       <div className={`reports ${loading ? 'refreshing' : ''}`}>
-        <div className="report-card">
+        <div className="card report-card">
           <div className="row between wrap gap">
             <h3>{titleOf(report)}</h3>
             <div className="row gap wrap small">
@@ -116,12 +127,12 @@ export default function SalesPage() {
             </div>
           </div>
           {report.payments.length > 0 && (
-            <div className="row gap wrap small pay-split">
+            <div className="row gap wrap small">
               <span className="muted">รับชำระด้วย:</span>
               {report.payments.map((p) => (
                 <span key={p.method} className="pay-chip">
-                  {p.method === 'promptpay' ? '📱' : '💵'} {METHOD_LABEL[p.method] ?? p.method} <strong>{baht(p.total)}</strong>
-                  <span className="muted"> · {p.bills} บิล</span>
+                  <Icon name={METHOD_ICON[p.method] ?? 'cash'} />
+                  <span>{METHOD_LABEL[p.method] ?? p.method} <strong>{baht(p.total)}</strong> <span className="muted">· {p.bills} บิล</span></span>
                 </span>
               ))}
             </div>
@@ -130,7 +141,7 @@ export default function SalesPage() {
         </div>
 
         <div className="report-grid">
-          <table className="grid">
+          <table className="card grid">
             <thead><tr><th>{GROUPS.find(([key]) => key === group)[2]}</th><th className="num">บิล</th><th className="num">ยอดขาย</th></tr></thead>
             <tbody>
               {rows.filter((r) => r.bills > 0 || group !== 'day').map((r) => (
@@ -145,7 +156,7 @@ export default function SalesPage() {
             <tfoot><tr><th>รวม</th><th className="num">{count(totals.bills)}</th><th className="num">{baht(totals.revenue)}</th></tr></tfoot>
           </table>
 
-          <table className="grid">
+          <table className="card grid">
             <thead><tr><th>เมนูขายดี</th><th className="num">จำนวน</th><th className="num">ยอดขาย</th></tr></thead>
             <tbody>
               {report.top.map((t, i) => (
@@ -167,7 +178,7 @@ export default function SalesPage() {
 
 function Stat({ label, value, note, className = '' }) {
   return (
-    <div className={`stat ${className}`}>
+    <div className={`card stat ${className}`}>
       <div className="muted small">{label}</div>
       <div className="stat-num">{baht(value)}</div>
       {note && <div className="muted small">{note}</div>}

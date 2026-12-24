@@ -7,19 +7,20 @@ export function usePolling(fn, ms, deps = []) {
   ref.current = fn;
   useEffect(() => {
     let timer;
-    let stopped = false;
+    let newest = 0; // only this round starts another, however often somebody comes back
     const tick = async () => {
-      if (stopped) return;
+      const round = ++newest;
+      clearTimeout(timer);
       if (document.visibilityState === 'visible') {
         try { await ref.current(); } catch { /* shown by caller */ }
       }
-      if (!stopped) timer = setTimeout(tick, ms);
+      if (round === newest) timer = setTimeout(tick, ms);
     };
+    const onVis = () => { if (document.visibilityState === 'visible') tick(); };
     tick();
-    const onVis = () => document.visibilityState === 'visible' && (clearTimeout(timer), tick());
     document.addEventListener('visibilitychange', onVis);
     return () => {
-      stopped = true;
+      newest = null;
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVis);
     };

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
+import Button from '../../components/Button.jsx';
 import { alertDialog, confirmDialog } from '../../components/Dialog.jsx';
 import Modal from '../../components/Modal.jsx';
 import Switch from '../../components/Switch.jsx';
@@ -46,14 +47,14 @@ export default function ItemEditor({ item, cats, onClose, onSaved }) {
 
   return (
     <Modal
-      className="modal-full"
+      size="lg"
       title={f.id ? 'แก้ไขเมนู' : 'เพิ่มเมนู'}
       onClose={close}
       onSubmit={save}
       footer={(
         <>
-          <button type="button" className="btn ghost" onClick={close}>ยกเลิก</button>
-          <button className="btn primary" disabled={saving}>{saving ? 'กำลังบันทึก...' : 'บันทึก'}</button>
+          <Button onClick={close}>ยกเลิก</Button>
+          <Button kind="primary" type="submit" loading={saving}>บันทึก</Button>
         </>
       )}
     >
@@ -83,23 +84,23 @@ export default function ItemEditor({ item, cats, onClose, onSaved }) {
           <div className="opt-rules">
             <label className="check"><input type="checkbox" checked={g.required} onChange={(e) => setGroup(gi, { required: e.target.checked })} /> ต้องเลือก</label>
             <label className="check">สูงสุด <input inputMode="numeric" className="w60" value={g.max} {...errors.input(`options.${gi}.max`)} onChange={(e) => setGroup(gi, { max: e.target.value })} /></label>
-            <button type="button" className="btn ghost small danger" onClick={() => set('options', f.options.filter((_, i) => i !== gi))}>ลบกลุ่ม</button>
+            <Button kind="ghost" icon="trash" className="small" aria-label={`ลบกลุ่ม ${g.name}`} onClick={() => set('options', f.options.filter((_, i) => i !== gi))}><span className="desktop-text">ลบกลุ่ม</span></Button>
           </div>
           {errors.message(`options.${gi}.max`)}
           {g.choices.map((c, ci) => (
             <div key={ci} className="opt-choice">
               <input aria-label="ชื่อตัวเลือก" placeholder="ชื่อตัวเลือก" value={c.name} {...errors.input(`options.${gi}.choices.${ci}.name`)} onChange={(e) => setChoice(gi, ci, { name: e.target.value })} />
               <label className="check">+฿ <input inputMode="decimal" autoComplete="off" aria-label="ราคาเพิ่ม" className="w80" placeholder="0" value={c.price} {...errors.input(`options.${gi}.choices.${ci}.price`)} onChange={(e) => setChoice(gi, ci, { price: e.target.value })} /></label>
-              <button type="button" className="icon-btn" aria-label={`ลบตัวเลือก ${c.name}`} onClick={() => setGroup(gi, { choices: g.choices.filter((_, i) => i !== ci) })}>×</button>
+              <Button kind="ghost" icon="close" className="only-icon" aria-label={`ลบตัวเลือก ${c.name}`} onClick={() => setGroup(gi, { choices: g.choices.filter((_, i) => i !== ci) })} />
               {errors.message(`options.${gi}.choices.${ci}.name`)}
               {errors.message(`options.${gi}.choices.${ci}.price`)}
             </div>
           ))}
           {errors.message(`options.${gi}.choices`)}
-          <button type="button" className="btn ghost small" onClick={() => setGroup(gi, { choices: [...g.choices, newChoice()] })}>+ เพิ่มตัวเลือก</button>
+          <Button icon="plus" className="small" onClick={() => setGroup(gi, { choices: [...g.choices, newChoice()] })}>เพิ่มตัวเลือก</Button>
         </div>
       ))}
-      <button type="button" className="btn ghost" onClick={() => set('options', [...f.options, newGroup()])}>+ เพิ่มกลุ่มตัวเลือก</button>
+      <Button icon="plus" onClick={() => set('options', [...f.options, newGroup()])}>เพิ่มกลุ่มตัวเลือก</Button>
     </Modal>
   );
 }

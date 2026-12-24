@@ -3,7 +3,7 @@ const PIN_KEY = 'staff-pin';
 export const getPin = () => localStorage.getItem(PIN_KEY) || '';
 export const setPin = (pin) => (pin ? localStorage.setItem(PIN_KEY, pin) : localStorage.removeItem(PIN_KEY));
 
-export async function api(path, { method = 'GET', body, staff = false } = {}) {
+async function send(path, { method = 'GET', body, staff = false } = {}) {
   const headers = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (staff) headers['x-admin-pin'] = getPin();
@@ -13,13 +13,20 @@ export async function api(path, { method = 'GET', body, staff = false } = {}) {
   } catch {
     throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง');
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data.error || `HTTP ${res.status}`);
-    err.status = res.status;
-    throw err;
-  }
-  return data;
+  if (res.ok) return res;
+  const { error } = await res.json().catch(() => ({}));
+  throw Object.assign(new Error(error || `HTTP ${res.status}`), { status: res.status });
+}
+
+export const api = async (path, options) => (await send(path, options)).json().catch(() => ({}));
+
+// For what is asked for every few seconds: { data, version }, or null when the
+// answer is still the one the page already has. The browser remembers the last
+// answer, so the server then only says 304 (not changed).
+export async function apiIfNew(path, version, options) {
+  const res = await send(path, options);
+  const next = res.headers.get('etag');
+  return next && next === version ? null : { data: await res.json(), version: next };
 }
 
 // "฿1,250", or with satang "฿1,250.50".
@@ -56,6 +63,7 @@ export const thaiDay = (daysAgo = 0) =>
 export const billNumber = (id) => `#${String(id).padStart(5, '0')}`;
 
 export const METHOD_LABEL = { cash: 'เงินสด', promptpay: 'พร้อมเพย์ / โอน' };
+export const METHOD_ICON = { cash: 'cash', promptpay: 'phone' };
 
 // Opens the print dialog after the click has painted, so the button does not
 // look frozen while the browser's print window is open.
