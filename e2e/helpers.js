@@ -29,7 +29,7 @@ export async function newTable(request, name) {
 
 // Orders `qty` of a menu item, taking the first choice of every required group.
 export async function order(request, table, itemName, qty = 1, extra = {}) {
-  const { items } = await api(request, 'GET', '/menu');
+  const { items } = await api(request, 'GET', '/admin/menu');
   const item = items.find((i) => i.name === itemName);
   const choices = Object.fromEntries(item.options.map((g, i) => [i, g.required ? [0] : []]));
   return api(request, 'POST', '/orders', { tableToken: table.token, items: [{ menuItemId: item.id, qty, choices, ...extra }] });

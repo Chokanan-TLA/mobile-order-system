@@ -1,18 +1,20 @@
 import express from 'express';
-import { query, tx } from './db.js';
+import { inShop, query } from './db.js';
 import { newToken } from './token.js';
 import { priceLine, httpError, ORDER_STATUSES } from './pricing.js';
 import {
-  checkout, clearTable, currentBill, kitchenOrders, newOrders, openCalls, orderById, salesReport, tableCalls, tablesOverview, visitOrders,
+  checkout, clearTable, currentBill, kitchenOrders, newOrders, openCalls, orderById, salesReport, tableById, tableCalls, tablesOverview,
+  visitOrders,
 } from './billing.js';
 import { billById, searchBills, voidBill } from './bills.js';
 import { deleteUnusedImages, imageById, saveImage } from './images.js';
+import { FIRST_SHOP } from './schema.js';
+import { billWithPayment, loadSettings, saveSettings, settingPicture } from './settings.js';
+import { requireStaff } from './staff.js';
 import { isWhole, itemErrors } from '../shared/menuItem.js';
 import { parseMoney, sumMoney } from '../shared/money.js';
-import { promptpayPayload, promptpayIdError, parseThaiQr, withAmount, sanitizeId } from '../shared/promptpay.js';
 
 const app = express();
-const db = { query };
 // Only the settings (the shop's QR) and menu items can carry a picture.
 const jsonSmall = express.json({ limit: '200kb' });
 const jsonLarge = express.json({ limit: '3mb' });
@@ -21,19 +23,24 @@ app.use((req, res, next) => (WITH_PICTURE.test(req.path) ? jsonLarge : jsonSmall
 
 const api = express.Router();
 
-// ---------- staff auth (simple shared PIN for the MVP) ----------
-function requireStaff(req, _res, next) {
-  const pin = process.env.ADMIN_PIN || '1234';
-  if (req.get('x-admin-pin') !== pin) throw httpError(401, 'PIN ไม่ถูกต้อง');
-  next();
-}
+// ---------- which shop ----------
+// Every answer below is made by a function that gets `db`, the database as one
+// shop sees it (inShop in db.js), and returns what to send. Customers are in the
+// shop of the QR code they scanned, staff in the one they signed in to.
+const send = async (res, shopId, answer) => res.json(await inShop(shopId, answer));
 
-async function tableByToken(token, conn = db, lock = '') {
-  const { rows } = await conn.query(`SELECT * FROM tables WHERE token = $1 ${lock}`, [token]);
-  const t = rows[0];
-  if (!t || !t.active) throw httpError(404, 'ไม่พบโต๊ะนี้ หรือโต๊ะปิดใช้งาน');
+const forStaff = (answer) => (req, res) => send(res, req.shopId, (db) => answer(db, req, res));
+
+async function tableByToken(token) {
+  const { rows: [t] } = await query('SELECT * FROM tables WHERE token = $1', [String(token ?? '')]);
+  if (!t?.active) throw httpError(404, 'ไม่พบโต๊ะนี้ หรือโต๊ะปิดใช้งาน');
   return t;
 }
+
+const forTable = (answer) => async (req, res) => {
+  const table = await tableByToken(req.params.token);
+  await send(res, table.shop_id, (db) => answer(db, table, req, res));
+};
 
 const id = (req) => Number(req.params.id);
 
@@ -44,61 +51,6 @@ function sortOrder(body) {
   if (v === undefined || v === null || String(v).trim() === '') return null;
   if (!isWhole(v)) throw httpError(400, 'ลำดับการแสดงต้องเป็นจำนวนเต็ม');
   return Number(v);
-}
-
-// ---------- shop settings & PromptPay ----------
-const PAYMENT_DEFAULTS = { enabled: false, mode: 'image', promptpay_id: '', account_name: '', qr_payload: '', has_image: false };
-
-const versionOf = (row) => new Date(row.updated_at).getTime();
-
-async function loadSettings() {
-  // The logo itself stays in the database: only whether there is one, and since when.
-  const { rows } = await query(
-    `SELECT key, updated_at, CASE WHEN key <> 'shop_logo' THEN value END AS value
-     FROM settings WHERE key IN ('shop', 'shop_logo', 'payment')`,
-  );
-  const by = Object.fromEntries(rows.map((r) => [r.key, r]));
-  return {
-    shop_name: by.shop?.value?.name ?? '',
-    logo_url: by.shop_logo ? `/api/shop/logo?v=${versionOf(by.shop_logo)}` : null,
-    payment: { ...PAYMENT_DEFAULTS, ...by.payment?.value },
-    version: by.payment ? versionOf(by.payment) : 0,
-  };
-}
-
-const saveSetting = (key, value) =>
-  query(
-    `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
-     ON CONFLICT (shop_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-    [key, JSON.stringify(value)],
-  );
-
-const qrImageUrl = (s) => (s.payment.has_image ? `/api/payment/qr-image?v=${s.version}` : null);
-
-// Sends a picture that is kept in the settings. Its address changes with the
-// picture (?v=), so browsers may keep it for good.
-const settingPicture = (key) => async (req, res) => {
-  const { rows } = await query('SELECT value FROM settings WHERE key = $1', [key]);
-  const m = /^data:(image\/[a-z+.-]+);base64,(.+)$/.exec(rows[0]?.value?.data_url ?? '');
-  if (!m) throw httpError(404, 'ไม่พบรูปนี้');
-  res.set({ 'Cache-Control': req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-  res.type(m[1]).send(Buffer.from(m[2], 'base64'));
-};
-
-// How the customer can pay this bill, or null when PromptPay is not set up.
-function paymentFor(total, s) {
-  const p = s.payment;
-  if (!p.enabled || !(total > 0)) return null;
-  const base = { amount: total, account_name: p.account_name };
-  if (p.mode === 'id' && p.promptpay_id) return { ...base, type: 'qr', payload: promptpayPayload(p.promptpay_id, total) };
-  if (p.mode === 'image' && p.qr_payload) return { ...base, type: 'qr', payload: withAmount(p.qr_payload, total) };
-  if (p.mode === 'image' && p.has_image) return { ...base, type: 'image', image_url: qrImageUrl(s) };
-  return null;
-}
-
-async function billWithPayment({ order_ids, ...bill }) {
-  const s = await loadSettings();
-  return { ...bill, shop_name: s.shop_name, payment: paymentFor(bill.total, s) };
 }
 
 // For what the pages ask for every few seconds. The browser keeps the last
@@ -115,72 +67,82 @@ api.get('/health', async (_req, res) => {
   res.json({ ok: true });
 });
 
-api.get('/menu', live, async (_req, res) => {
-  const [categories, items, { shop_name: name, logo_url }] = await Promise.all([
-    query('SELECT id, name, sort_order FROM categories ORDER BY sort_order, id'),
-    query(`
-      SELECT i.id, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order
-      FROM menu_items i LEFT JOIN categories c ON c.id = i.category_id
-      ORDER BY c.sort_order NULLS LAST, c.id, i.sort_order, i.id`),
-    loadSettings(),
-  ]);
-  res.json({ shop: { name, logo_url }, categories: categories.rows, items: items.rows });
-});
+async function menuOf(db) {
+  const { rows: categories } = await db.query('SELECT id, name, sort_order FROM categories WHERE shop_id = $1 ORDER BY sort_order, id', [db.shopId]);
+  const { rows: items } = await db.query(`
+    SELECT i.id, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order
+    FROM menu_items i LEFT JOIN categories c ON c.id = i.category_id
+    WHERE i.shop_id = $1
+    ORDER BY c.sort_order NULLS LAST, c.id, i.sort_order, i.id`, [db.shopId]);
+  const { shop_name: name, logo_url } = await loadSettings(db);
+  return { shop: { name, logo_url }, categories, items };
+}
 
-api.get('/shop/logo', settingPicture('shop_logo'));
+api.get('/tables/:token/menu', live, forTable(menuOf));
+
+// Sends a picture that is kept in the settings. Its address changes with the
+// picture (?v=), so browsers may keep it for good.
+const picture = (key, shopOf) => async (req, res) => {
+  const shopId = shopOf(req);
+  if (!isWhole(shopId) || shopId < 1) throw httpError(404, 'ไม่พบรูปนี้');
+  const { mime, data } = await inShop(shopId, (db) => settingPicture(db, key));
+  res.set({ 'Cache-Control': req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+  res.type(mime).send(data);
+};
+const inAddress = (req) => Number(req.params.shop);
+api.get('/shops/:shop/logo', picture('shop_logo', inAddress));
+// The shop's uploaded PromptPay QR picture (shown on bills when it cannot be
+// turned into a QR with the amount).
+api.get('/shops/:shop/qr-image', picture('payment_qr_image', inAddress));
+
+// The same for pages that were opened before addresses said which shop. They can
+// only be from the first shop. To be removed before a second one opens.
+const firstShop = () => FIRST_SHOP;
+api.get('/menu', live, (_req, res) => send(res, FIRST_SHOP, menuOf));
+api.get('/shop/logo', picture('shop_logo', firstShop));
+api.get('/payment/qr-image', picture('payment_qr_image', firstShop));
 
 // Pictures never change (a new picture gets a new address), so browsers and
 // Vercel's cache may keep them for good.
 api.get('/images/:id', async (req, res) => {
-  const { mime, data } = await imageById(db, req.params.id);
+  const { mime, data } = await imageById(req.params.id);
   res.set({ 'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
   res.type(mime).send(data);
 });
 
-async function customerBill(table) {
+async function customerBill(db, table) {
   const { table_id, opened_at, unserved, unserved_total, ...bill } = await currentBill(db, table);
-  return billWithPayment(bill);
+  return billWithPayment(db, bill);
 }
 
 // Everything about a table that its customers see change, in one request: what
 // they ordered since the table was last paid or cleared, their calls, and
 // while they look at it (?bill=1) the bill.
-api.get('/tables/:token/live', live, async (req, res) => {
-  const t = await tableByToken(req.params.token);
-  const [orders, requests, bill] = await Promise.all([
-    visitOrders(db, t.id), tableCalls(db, t.id), req.query.bill ? customerBill(t) : null,
-  ]);
-  res.json({ table: { id: t.id, name: t.name }, orders, requests, bill });
-});
+api.get('/tables/:token/live', live, forTable(async (db, t, req) => ({
+  table: { id: t.id, name: t.name },
+  orders: await visitOrders(db, t.id),
+  requests: await tableCalls(db, t.id),
+  bill: req.query.bill ? await customerBill(db, t) : null,
+})));
 
 // The same in parts, for pages that were opened before /live existed.
-api.get('/tables/:token', async (req, res) => {
-  const t = await tableByToken(req.params.token);
-  res.json({ id: t.id, name: t.name });
-});
-api.get('/tables/:token/orders', async (req, res) => {
-  const t = await tableByToken(req.params.token);
-  res.json(await visitOrders(db, t.id));
-});
-api.get('/tables/:token/bill', async (req, res) => {
-  res.json(await customerBill(await tableByToken(req.params.token)));
-});
-
-// The shop's uploaded PromptPay QR picture (shown on bills when it cannot be
-// turned into a QR with the amount).
-api.get('/payment/qr-image', settingPicture('payment_qr_image'));
+api.get('/tables/:token', forTable((_db, t) => ({ id: t.id, name: t.name })));
+api.get('/tables/:token/orders', forTable((db, t) => visitOrders(db, t.id)));
+api.get('/tables/:token/bill', forTable(customerBill));
 
 api.post('/orders', async (req, res) => {
   const { tableToken, items, note } = req.body ?? {};
   if (!Array.isArray(items) || items.length === 0) throw httpError(400, 'ตะกร้าว่าง');
   if (items.length > 50) throw httpError(400, 'รายการมากเกินไป');
+  const { shop_id: shopId, token } = await tableByToken(tableToken);
 
-  const order = await tx(async (conn) => {
+  const order = await inShop(shopId, async (db) => {
     // Wait for a payment or a clear of this table that is being saved right
     // now, so the order lands on the right bill.
-    const t = await tableByToken(String(tableToken ?? ''), conn, 'FOR SHARE');
+    const { rows: [t] } = await db.query('SELECT id FROM tables WHERE shop_id = $1 AND token = $2 AND active FOR SHARE', [shopId, token]);
+    if (!t) throw httpError(404, 'ไม่พบโต๊ะนี้ หรือโต๊ะปิดใช้งาน');
     const ids = [...new Set(items.map((l) => Number(l.menuItemId)))];
-    const { rows: menu } = await conn.query('SELECT * FROM menu_items WHERE id = ANY($1::int[])', [ids]);
+    const { rows: menu } = await db.query('SELECT * FROM menu_items WHERE shop_id = $1 AND id = ANY($2::int[])', [shopId, ids]);
     const byId = new Map(menu.map((m) => [m.id, m]));
     const lines = items.map((l) => {
       const m = byId.get(Number(l.menuItemId));
@@ -189,19 +151,19 @@ api.post('/orders', async (req, res) => {
     });
     const total = sumMoney(lines.map((l) => l.line_total));
 
-    const { rows: [{ id: orderId }] } = await conn.query(
-      `INSERT INTO orders (table_id, note, total, created_at, updated_at)
-       VALUES ($1,$2,$3,clock_timestamp(),clock_timestamp()) RETURNING id`,
-      [t.id, String(note ?? '').slice(0, 300), total],
+    const { rows: [{ id: orderId }] } = await db.query(
+      `INSERT INTO orders (shop_id, table_id, note, total, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,clock_timestamp(),clock_timestamp()) RETURNING id`,
+      [shopId, t.id, String(note ?? '').slice(0, 300), total],
     );
     for (const l of lines) {
-      await conn.query(
-        `INSERT INTO order_items (order_id, menu_item_id, name, unit_price, qty, options, note, line_total)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [orderId, l.menu_item_id, l.name, l.unit_price, l.qty, JSON.stringify(l.options), l.note, l.line_total],
+      await db.query(
+        `INSERT INTO order_items (shop_id, order_id, menu_item_id, name, unit_price, qty, options, note, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [shopId, orderId, l.menu_item_id, l.name, l.unit_price, l.qty, JSON.stringify(l.options), l.note, l.line_total],
       );
     }
-    return orderById(conn, orderId);
+    return orderById(db, orderId);
   });
   res.status(201).json(order);
 });
@@ -210,71 +172,65 @@ api.post('/orders', async (req, res) => {
 // returns the existing request instead of creating duplicates.
 const REQUEST_TYPES = ['waiter', 'bill'];
 
-api.get('/tables/:token/requests', async (req, res) => {
-  const t = await tableByToken(req.params.token);
-  res.json(await tableCalls(db, t.id));
-});
+api.get('/tables/:token/requests', forTable((db, t) => tableCalls(db, t.id)));
 
-api.post('/tables/:token/requests', async (req, res) => {
-  const t = await tableByToken(req.params.token);
+api.post('/tables/:token/requests', forTable(async (db, t, req, res) => {
   const type = String(req.body?.type ?? '');
   if (!REQUEST_TYPES.includes(type)) throw httpError(400, 'ประเภทคำขอไม่ถูกต้อง');
-  const open = await query(
-    `SELECT id, type, status, created_at FROM service_requests WHERE table_id = $1 AND type = $2 AND status = 'open'`,
-    [t.id, type],
+  const open = await db.query(
+    `SELECT id, type, status, created_at FROM service_requests WHERE shop_id = $1 AND table_id = $2 AND type = $3 AND status = 'open'`,
+    [db.shopId, t.id, type],
   );
-  if (open.rows[0]) return res.json(open.rows[0]);
-  const { rows } = await query(
-    'INSERT INTO service_requests (table_id, type) VALUES ($1,$2) RETURNING id, type, status, created_at',
-    [t.id, type],
+  if (open.rows[0]) return open.rows[0];
+  const { rows } = await db.query(
+    'INSERT INTO service_requests (shop_id, table_id, type) VALUES ($1,$2,$3) RETURNING id, type, status, created_at',
+    [db.shopId, t.id, type],
   );
-  res.status(201).json(rows[0]);
-});
+  res.status(201);
+  return rows[0];
+}));
 
 // ---------- staff: kitchen ----------
-api.get('/staff/requests', requireStaff, async (_req, res) => {
-  res.json(await openCalls(db));
-});
+api.get('/staff/requests', requireStaff, forStaff(openCalls));
 
-api.patch('/staff/requests/:id', requireStaff, async (req, res) => {
-  const { rows } = await query(
-    `UPDATE service_requests SET status = 'done', handled_at = now() WHERE id = $1 RETURNING id, type, status`,
-    [id(req)],
+api.patch('/staff/requests/:id', requireStaff, forStaff(async (db, req) => {
+  const { rows } = await db.query(
+    `UPDATE service_requests SET status = 'done', handled_at = now() WHERE shop_id = $1 AND id = $2 RETURNING id, type, status`,
+    [db.shopId, id(req)],
   );
   if (!rows[0]) throw httpError(404, 'ไม่พบคำขอ');
-  res.json(rows[0]);
-});
+  return rows[0];
+}));
 
 // The back office has seen these new orders; the kitchen shows that too.
-api.post('/staff/orders/ack', requireStaff, async (req, res) => {
-  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger);
-  await query('UPDATE orders SET acked_at = now() WHERE id = ANY($1::int[]) AND acked_at IS NULL', [ids]);
-  res.json({ ok: true });
-});
+api.post('/staff/orders/ack', requireStaff, forStaff(async (db, req) => {
+  const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger))];
+  const { rows } = await db.query('UPDATE orders SET acked_at = COALESCE(acked_at, now()) WHERE shop_id = $1 AND id = ANY($2::int[]) RETURNING id', [db.shopId, ids]);
+  if (rows.length < ids.length) throw httpError(404, 'ไม่พบออเดอร์');
+  return { ok: true };
+}));
 
 api.post('/staff/login', requireStaff, (_req, res) => res.json({ ok: true }));
 
-api.get('/kitchen/orders', requireStaff, async (_req, res) => {
-  res.json(await kitchenOrders(db));
-});
+api.get('/kitchen/orders', requireStaff, forStaff(kitchenOrders));
 
 // Everything the kitchen screen shows, in one request.
-api.get('/kitchen/live', requireStaff, live, async (_req, res) => {
-  const [orders, requests] = await Promise.all([kitchenOrders(db), openCalls(db)]);
-  res.json({ orders, requests });
-});
+api.get('/kitchen/live', requireStaff, live, forStaff(async (db) => ({
+  orders: await kitchenOrders(db), requests: await openCalls(db),
+})));
 
-api.patch('/orders/:id/status', requireStaff, async (req, res) => {
+api.patch('/orders/:id/status', requireStaff, forStaff(async (db, req) => {
   const status = String(req.body?.status ?? '');
   if (!ORDER_STATUSES.includes(status)) throw httpError(400, 'สถานะไม่ถูกต้อง');
   // A cancelled order stays cancelled: a kitchen screen that has not refreshed
   // yet must not bring back an order whose table was cleared.
-  const { rows } = await query(
-    `UPDATE orders SET status = $1, updated_at = now() WHERE id = $2 AND status <> 'cancelled' RETURNING id`, [status, id(req)]);
+  const { rows } = await db.query(
+    `UPDATE orders SET status = $3, updated_at = now() WHERE shop_id = $1 AND id = $2 AND status <> 'cancelled' RETURNING id`,
+    [db.shopId, id(req), status]);
   const order = await orderById(db, id(req));
   if (!rows.length) throw httpError(409, `ออเดอร์ #${order.order_no} ถูกยกเลิกไปแล้ว`);
-  res.json(order);
-});
+  return order;
+}));
 
 // ---------- staff: admin ----------
 const admin = express.Router();
@@ -282,53 +238,58 @@ admin.use(requireStaff);
 
 // The state of the tables and what still needs somebody's attention. Every page
 // of the back office asks for this every few seconds.
-admin.get('/live', live, async (_req, res) => {
-  const [tables, requests, orders] = await Promise.all([tablesOverview(db), openCalls(db), newOrders(db)]);
-  res.json({ tables, requests, orders });
-});
+admin.get('/live', live, forStaff(async (db) => ({
+  tables: await tablesOverview(db), requests: await openCalls(db), orders: await newOrders(db),
+})));
 
-admin.get('/categories', async (_req, res) => {
-  res.json((await query('SELECT * FROM categories ORDER BY sort_order, id')).rows);
-});
-// Two categories with one name cannot be told apart in the menu. The table is
-// locked, so that two requests at the same moment cannot both add the name.
-async function newCategoryName(conn, body, current) {
+admin.get('/menu', forStaff(menuOf));
+
+admin.get('/categories', forStaff(async (db) =>
+  (await db.query('SELECT * FROM categories WHERE shop_id = $1 ORDER BY sort_order, id', [db.shopId])).rows));
+
+async function categoryById(db, categoryId) {
+  const { rows } = await db.query('SELECT * FROM categories WHERE shop_id = $1 AND id = $2', [db.shopId, categoryId]);
+  if (!rows[0]) throw httpError(404, 'ไม่พบหมวดหมู่');
+  return rows[0];
+}
+
+// Two categories with one name cannot be told apart in the menu. A shop names
+// them one at a time, so that two requests at the same moment cannot both add
+// the name.
+const NAMING = 727275; // any number no other lock uses
+async function newCategoryName(db, body, current) {
   const name = trimmed(body?.name ?? current?.name).replace(/\s+/g, ' ');
   if (!name) throw httpError(400, 'ใส่ชื่อหมวดหมู่');
   if (name === current?.name) return name;
-  await conn.query('LOCK TABLE categories IN SHARE ROW EXCLUSIVE MODE');
-  const { rows } = await conn.query('SELECT name FROM categories WHERE lower(name) = lower($1) AND id IS DISTINCT FROM $2', [name, current?.id ?? null]);
+  await db.query('SELECT pg_advisory_xact_lock($1::int, $2::int)', [NAMING, db.shopId]);
+  const { rows } = await db.query(
+    'SELECT name FROM categories WHERE shop_id = $1 AND lower(name) = lower($2) AND id IS DISTINCT FROM $3', [db.shopId, name, current?.id ?? null]);
   if (rows[0]) throw httpError(409, `มีหมวดหมู่ "${rows[0].name}" อยู่แล้ว`);
   return name;
 }
-admin.post('/categories', async (req, res) => {
-  const category = await tx(async (conn) => {
-    const name = await newCategoryName(conn, req.body);
-    const { rows } = await conn.query(
-      `INSERT INTO categories (name, sort_order)
-       VALUES ($1, COALESCE($2, (SELECT MAX(sort_order) + 1 FROM categories), 1)) RETURNING *`,
-      [name, sortOrder(req.body)],
-    );
-    return rows[0];
-  });
-  res.status(201).json(category);
-});
-admin.put('/categories/:id', async (req, res) => {
-  const category = await tx(async (conn) => {
-    const current = (await conn.query('SELECT * FROM categories WHERE id=$1', [id(req)])).rows[0];
-    if (!current) throw httpError(404, 'ไม่พบหมวดหมู่');
-    const name = await newCategoryName(conn, req.body, current);
-    const { rows } = await conn.query('UPDATE categories SET name=$1, sort_order=COALESCE($2, sort_order) WHERE id=$3 RETURNING *', [
-      name, sortOrder(req.body), current.id,
-    ]);
-    return rows[0];
-  });
-  res.json(category);
-});
-admin.delete('/categories/:id', async (req, res) => {
-  await query('DELETE FROM categories WHERE id=$1', [id(req)]);
-  res.json({ ok: true });
-});
+admin.post('/categories', forStaff(async (db, req, res) => {
+  const name = await newCategoryName(db, req.body);
+  const { rows } = await db.query(
+    `INSERT INTO categories (shop_id, name, sort_order)
+     VALUES ($1, $2, COALESCE($3, (SELECT MAX(sort_order) + 1 FROM categories WHERE shop_id = $1), 1)) RETURNING *`,
+    [db.shopId, name, sortOrder(req.body)],
+  );
+  res.status(201);
+  return rows[0];
+}));
+admin.put('/categories/:id', forStaff(async (db, req) => {
+  const current = await categoryById(db, id(req));
+  const name = await newCategoryName(db, req.body, current);
+  const { rows } = await db.query(
+    'UPDATE categories SET name = $3, sort_order = COALESCE($4, sort_order) WHERE shop_id = $1 AND id = $2 RETURNING *',
+    [db.shopId, current.id, name, sortOrder(req.body)]);
+  return rows[0];
+}));
+admin.delete('/categories/:id', forStaff(async (db, req) => {
+  await categoryById(db, id(req));
+  await db.query('DELETE FROM categories WHERE shop_id = $1 AND id = $2', [db.shopId, id(req)]);
+  return { ok: true };
+}));
 
 const trimmed = (text) => String(text ?? '').trim();
 
@@ -360,204 +321,145 @@ function cleanItem(body = {}) {
   };
 }
 
-// Runs `sql` with the item's fields as $1 to $8. A newly uploaded picture
-// (body.image_data, a data: URL) is saved with it and replaces image_url.
-const saveItem = (body, sql, ...more) =>
-  tx(async (conn) => {
-    const i = cleanItem(body);
-    if (body.image_data) i.image_url = await saveImage(conn, body.image_data);
-    const { rows } = await conn.query(sql, [
-      i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order, ...more,
-    ]);
-    if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
-    await deleteUnusedImages(conn);
-    return rows[0];
-  });
-
-admin.post('/items', async (req, res) => {
-  const item = await saveItem(
-    req.body,
-    `INSERT INTO menu_items (category_id, name, description, price, image_url, available, options, sort_order)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,
-       COALESCE($8, (SELECT MAX(sort_order) + 1 FROM menu_items WHERE category_id IS NOT DISTINCT FROM $1), 1)) RETURNING *`,
-  );
-  res.status(201).json(item);
-});
-admin.put('/items/:id', async (req, res) => {
-  res.json(await saveItem(
-    req.body,
-    `UPDATE menu_items SET category_id=$1, name=$2, description=$3, price=$4, image_url=$5, available=$6, options=$7,
-       sort_order=COALESCE($8, sort_order)
-     WHERE id=$9 RETURNING *`,
-    id(req),
-  ));
-});
-// The items of one category in their new order, after dragging one.
-admin.put('/menu-order', async (req, res) => {
-  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : [];
-  if (!ids.length || !ids.every(Number.isInteger)) throw httpError(400, 'ลำดับเมนูไม่ถูกต้อง');
-  await query(
-    'UPDATE menu_items m SET sort_order = x.position FROM unnest($1::int[]) WITH ORDINALITY AS x(id, position) WHERE m.id = x.id',
-    [ids],
-  );
-  res.json({ ok: true });
-});
-admin.patch('/items/:id/available', async (req, res) => {
-  const { rows } = await query('UPDATE menu_items SET available=$1 WHERE id=$2 RETURNING *', [!!req.body?.available, id(req)]);
-  if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
-  res.json(rows[0]);
-});
-admin.delete('/items/:id', async (req, res) => {
-  await query('DELETE FROM menu_items WHERE id=$1', [id(req)]);
-  await deleteUnusedImages(db);
-  res.json({ ok: true });
-});
-
-admin.get('/tables', async (_req, res) => {
-  res.json(await tablesOverview(db));
-});
-admin.post('/tables', async (req, res) => {
-  const name = String(req.body?.name ?? '').trim();
-  if (!name) throw httpError(400, 'กรุณาใส่ชื่อโต๊ะ');
-  const { rows } = await query('INSERT INTO tables (name, token) VALUES ($1,$2) RETURNING *', [name, newToken()]);
-  res.status(201).json(rows[0]);
-});
-admin.put('/tables/:id', async (req, res) => {
-  const name = String(req.body?.name ?? '').trim();
-  if (!name) throw httpError(400, 'กรุณาใส่ชื่อโต๊ะ');
-  const { rows } = await query('UPDATE tables SET name=$1, active=$2 WHERE id=$3 RETURNING *', [
-    name, req.body?.active !== false, id(req),
+// Runs `sql` with the shop as $1 and the item's fields as $2 to $9. A newly
+// uploaded picture (body.image_data, a data: URL) is saved with it and replaces
+// image_url.
+async function saveItem(db, body, sql, ...more) {
+  const i = cleanItem(body);
+  if (i.category_id !== null) await categoryById(db, i.category_id);
+  if (body.image_data) i.image_url = await saveImage(db, body.image_data);
+  const { rows } = await db.query(sql, [
+    db.shopId, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order, ...more,
   ]);
-  if (!rows[0]) throw httpError(404, 'ไม่พบโต๊ะ');
-  res.json(rows[0]);
-});
-admin.post('/tables/:id/clear', async (req, res) => {
-  res.json(await tx((conn) => clearTable(conn, id(req), { seenTotal: req.body?.total })));
-});
-
-async function tableById(tableId) {
-  const { rows } = await query('SELECT * FROM tables WHERE id = $1', [tableId]);
-  if (!rows[0]) throw httpError(404, 'ไม่พบโต๊ะ');
+  if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
+  await deleteUnusedImages(db);
   return rows[0];
 }
 
+admin.post('/items', forStaff(async (db, req, res) => {
+  const item = await saveItem(
+    db, req.body,
+    `INSERT INTO menu_items (shop_id, category_id, name, description, price, image_url, available, options, sort_order)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+       COALESCE($9, (SELECT MAX(sort_order) + 1 FROM menu_items WHERE shop_id = $1 AND category_id IS NOT DISTINCT FROM $2), 1)) RETURNING *`,
+  );
+  res.status(201);
+  return item;
+}));
+admin.put('/items/:id', forStaff((db, req) => saveItem(
+  db, req.body,
+  `UPDATE menu_items SET category_id=$2, name=$3, description=$4, price=$5, image_url=$6, available=$7, options=$8,
+     sort_order=COALESCE($9, sort_order)
+   WHERE shop_id = $1 AND id = $10 RETURNING *`,
+  id(req),
+)));
+// The items of one category in their new order, after dragging one.
+admin.put('/menu-order', forStaff(async (db, req) => {
+  const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(Number))] : [];
+  if (!ids.length || !ids.every(Number.isInteger)) throw httpError(400, 'ลำดับเมนูไม่ถูกต้อง');
+  const { rows } = await db.query(
+    `UPDATE menu_items m SET sort_order = x.position FROM unnest($2::int[]) WITH ORDINALITY AS x(id, position)
+     WHERE m.shop_id = $1 AND m.id = x.id RETURNING m.id`,
+    [db.shopId, ids],
+  );
+  if (rows.length < ids.length) throw httpError(404, 'ไม่พบเมนูบางรายการ อาจถูกลบไปแล้ว');
+  return { ok: true };
+}));
+admin.patch('/items/:id/available', forStaff(async (db, req) => {
+  const { rows } = await db.query('UPDATE menu_items SET available = $3 WHERE shop_id = $1 AND id = $2 RETURNING *', [db.shopId, id(req), !!req.body?.available]);
+  if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
+  return rows[0];
+}));
+admin.delete('/items/:id', forStaff(async (db, req) => {
+  const { rows } = await db.query('DELETE FROM menu_items WHERE shop_id = $1 AND id = $2 RETURNING id', [db.shopId, id(req)]);
+  if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
+  await deleteUnusedImages(db);
+  return { ok: true };
+}));
+
+admin.get('/tables', forStaff(tablesOverview));
+
+function tableName(body) {
+  const name = trimmed(body?.name);
+  if (!name) throw httpError(400, 'กรุณาใส่ชื่อโต๊ะ');
+  return name;
+}
+admin.post('/tables', forStaff(async (db, req, res) => {
+  const { rows } = await db.query('INSERT INTO tables (shop_id, name, token) VALUES ($1,$2,$3) RETURNING *', [db.shopId, tableName(req.body), newToken()]);
+  res.status(201);
+  return rows[0];
+}));
+admin.put('/tables/:id', forStaff(async (db, req) => {
+  const { rows } = await db.query(
+    'UPDATE tables SET name = $3, active = $4 WHERE shop_id = $1 AND id = $2 RETURNING *', [db.shopId, id(req), tableName(req.body), req.body?.active !== false]);
+  if (!rows[0]) throw httpError(404, 'ไม่พบโต๊ะ');
+  return rows[0];
+}));
+admin.post('/tables/:id/clear', forStaff((db, req) => clearTable(db, id(req), { seenTotal: req.body?.total })));
+
 // Staff saw the call at the table. Only used by back office pages that were
 // opened before alerts moved to /admin/live.
-admin.post('/tables/:id/ack', async (req, res) => {
+admin.post('/tables/:id/ack', forStaff(async (db, req) => {
   const type = String(req.body?.type ?? '');
   if (!REQUEST_TYPES.includes(type)) throw httpError(400, 'ประเภทคำขอไม่ถูกต้อง');
-  await query(
-    `UPDATE service_requests SET status = 'done', handled_at = now() WHERE table_id = $1 AND type = $2 AND status = 'open'`,
-    [id(req), type],
+  const table = await tableById(db, id(req));
+  await db.query(
+    `UPDATE service_requests SET status = 'done', handled_at = now() WHERE shop_id = $1 AND table_id = $2 AND type = $3 AND status = 'open'`,
+    [db.shopId, table.id, type],
   );
-  res.json({ ok: true });
-});
+  return { ok: true };
+}));
 
-admin.get('/tables/:id/bill', async (req, res) => {
-  res.json(await billWithPayment(await currentBill(db, await tableById(id(req)))));
-});
+admin.get('/tables/:id/bill', forStaff(async (db, req) =>
+  billWithPayment(db, await currentBill(db, await tableById(db, id(req))))));
 
 const PAYMENT_METHODS = ['cash', 'promptpay'];
+const withShopName = async (db, bill) => ({ ...bill, shop_name: (await loadSettings(db)).shop_name });
 
-admin.post('/tables/:id/checkout', async (req, res) => {
+admin.post('/tables/:id/checkout', forStaff(async (db, req) => {
   const method = PAYMENT_METHODS.includes(req.body?.method) ? req.body.method : 'cash';
-  const bill = await tx((conn) => checkout(conn, id(req), { method, seenTotal: req.body?.total, received: req.body?.cash_received }));
-  const { shop_name } = await loadSettings();
-  res.json({ ...bill, shop_name });
-});
+  return withShopName(db, await checkout(db, id(req), { method, seenTotal: req.body?.total, received: req.body?.cash_received }));
+}));
 
 // ---------- staff: bill history ----------
 const day = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value : '');
 
-admin.get('/bills', async (req, res) => {
+admin.get('/bills', forStaff(async (db, req) => {
   const { q = '', from, to, offset } = req.query;
-  const found = await searchBills(db, { search: String(q), from: day(from), to: day(to), offset: Math.max(0, Number(offset) || 0) });
-  const { shop_name } = await loadSettings();
-  res.json({ ...found, shop_name });
-});
-admin.get('/bills/:id', async (req, res) => {
-  const { shop_name } = await loadSettings();
-  res.json({ ...(await billById(db, id(req))), shop_name });
-});
-admin.post('/bills/:id/void', async (req, res) => {
+  return withShopName(db, await searchBills(db, { search: String(q), from: day(from), to: day(to), offset: Math.max(0, Number(offset) || 0) }));
+}));
+admin.get('/bills/:id', forStaff(async (db, req) => withShopName(db, await billById(db, id(req)))));
+admin.post('/bills/:id/void', forStaff(async (db, req) => {
   const { reason, cancel_orders: cancelOrders } = req.body ?? {};
-  const bill = await tx((conn) => voidBill(conn, id(req), { reason, cancelOrders: !!cancelOrders }));
-  const { shop_name } = await loadSettings();
-  res.json({ ...bill, shop_name });
-});
+  return withShopName(db, await voidBill(db, id(req), { reason, cancelOrders: !!cancelOrders }));
+}));
 
 // ---------- staff: sales reports ----------
-admin.get('/reports/sales', async (req, res) => {
+admin.get('/reports/sales', forStaff((db, req) => {
   const group = ['day', 'month', 'year'].includes(req.query.group) ? req.query.group : 'day';
   const year = Number(req.query.year) || new Date().getFullYear();
   const month = Math.min(12, Math.max(1, Number(req.query.month) || 1));
-  res.json(await salesReport(db, { group, year, month }));
-});
+  return salesReport(db, { group, year, month });
+}));
 
 // Invalidate the old QR code, e.g. if a photo of it was shared.
-admin.post('/tables/:id/regenerate', async (req, res) => {
-  const { rows } = await query('UPDATE tables SET token=$1 WHERE id=$2 RETURNING *', [newToken(), id(req)]);
+admin.post('/tables/:id/regenerate', forStaff(async (db, req) => {
+  const { rows } = await db.query('UPDATE tables SET token = $3 WHERE shop_id = $1 AND id = $2 RETURNING *', [db.shopId, id(req), newToken()]);
   if (!rows[0]) throw httpError(404, 'ไม่พบโต๊ะ');
-  res.json(rows[0]);
-});
-admin.delete('/tables/:id', async (req, res) => {
+  return rows[0];
+}));
+admin.delete('/tables/:id', forStaff(async (db, req) => {
   // Orders belong to their table; deleting it would also delete past sales.
-  const used = await query('SELECT 1 FROM orders WHERE table_id = $1 LIMIT 1', [id(req)]);
+  const table = await tableById(db, id(req), 'FOR UPDATE');
+  const used = await db.query('SELECT 1 FROM orders WHERE shop_id = $1 AND table_id = $2 LIMIT 1', [db.shopId, table.id]);
   if (used.rows.length) throw httpError(409, 'โต๊ะนี้มีประวัติออเดอร์ ลบไม่ได้เพื่อไม่ให้ยอดขายหาย กด "ปิดโต๊ะ" แทน');
-  await query('DELETE FROM tables WHERE id=$1', [id(req)]);
-  res.json({ ok: true });
-});
+  await db.query('DELETE FROM tables WHERE shop_id = $1 AND id = $2', [db.shopId, table.id]);
+  return { ok: true };
+}));
 
 // ---------- staff: shop settings ----------
-async function settingsResponse() {
-  const s = await loadSettings();
-  return { shop_name: s.shop_name, logo_url: s.logo_url, payment: { ...s.payment, image_url: qrImageUrl(s) } };
-}
-
-// A picture in the settings: a data: URL to replace it, null to remove it, or
-// left out to keep the current one.
-function checkPicture(picture, maxLength) {
-  if (picture === undefined || picture === null) return;
-  if (!/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(picture)) throw httpError(400, 'ไฟล์รูปไม่ถูกต้อง');
-  if (picture.length > maxLength) throw httpError(400, 'รูปใหญ่เกินไป');
-}
-async function savePicture(key, picture) {
-  if (picture === null) await query('DELETE FROM settings WHERE key = $1', [key]);
-  else if (picture !== undefined) await saveSetting(key, { data_url: picture });
-}
-
-admin.get('/settings', async (_req, res) => {
-  res.json(await settingsResponse());
-});
-
-admin.put('/settings', async (req, res) => {
-  const body = req.body ?? {};
-  const p = body.payment ?? {};
-  const current = await loadSettings();
-  const payment = {
-    enabled: !!p.enabled,
-    mode: p.mode === 'id' ? 'id' : 'image',
-    promptpay_id: sanitizeId(p.promptpay_id),
-    account_name: String(p.account_name ?? '').trim().slice(0, 80),
-    qr_payload: String(p.qr_payload ?? '').trim(),
-    has_image: p.qr_image === undefined ? current.payment.has_image : p.qr_image !== null,
-  };
-  checkPicture(p.qr_image, 2_000_000);
-  checkPicture(body.logo, 700_000);
-  if (payment.promptpay_id && promptpayIdError(payment.promptpay_id)) throw httpError(400, promptpayIdError(payment.promptpay_id));
-  if (payment.qr_payload && !parseThaiQr(payment.qr_payload)) throw httpError(400, 'ข้อมูลใน QR นี้ไม่ใช่ QR พร้อมเพย์ / Thai QR Payment');
-
-  if (payment.enabled && payment.mode === 'id' && !payment.promptpay_id) throw httpError(400, 'กรุณาใส่เบอร์หรือเลขพร้อมเพย์');
-  if (payment.enabled && payment.mode === 'image' && !payment.qr_payload && !payment.has_image) {
-    throw httpError(400, 'กรุณาอัปโหลดรูป QR พร้อมเพย์ของร้าน');
-  }
-
-  await savePicture('payment_qr_image', p.qr_image);
-  await savePicture('shop_logo', body.logo);
-  await saveSetting('shop', { name: String(body.shop_name ?? '').trim().slice(0, 80) });
-  await saveSetting('payment', payment);
-  res.json(await settingsResponse());
-});
+admin.get('/settings', forStaff(loadSettings));
+admin.put('/settings', forStaff((db, req) => saveSettings(db, req.body)));
 
 api.use('/admin', admin);
 api.use(() => {
@@ -573,4 +475,6 @@ app.use((err, _req, res, _next) => {
   res.status(status).json({ error: status >= 500 ? 'เกิดข้อผิดพลาดในระบบ' : err.message });
 });
 
+// For the test that tries every address across shops (shops.test.js).
+export const routers = { '': api, '/admin': admin };
 export default app;

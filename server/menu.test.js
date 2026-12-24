@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { base, get, newTable, post, put, sql } from './testing.js';
 
-const itemNamed = async (name) => (await get('/menu')).items.find((i) => i.name === name);
+const itemNamed = async (name) => (await get('/admin/menu')).items.find((i) => i.name === name);
 
 test('editing an item keeps its display order unless a new one is sent', async () => {
   const before = await itemNamed('ผัดไทย');
@@ -39,7 +39,7 @@ test('the menu is sorted by category order, then item order', async () => {
   await post('/admin/items', { name: 'ข้าวไข่เจียว', price: 40, category_id: main.id, sort_order: -5 });
   await post('/admin/items', { name: 'ไม่มีหมวด', price: 10, sort_order: -9 });
 
-  const menu = await get('/menu');
+  const menu = await get('/admin/menu');
   assert.deepEqual(menu.categories.map((c) => c.id), [drink.id, noodle.id, main.id]);
   const rank = new Map(menu.categories.map((c, i) => [c.id, i]));
   const key = (i) => [rank.get(i.category_id) ?? 99, i.sort_order];
@@ -53,13 +53,13 @@ test('the menu is sorted by category order, then item order', async () => {
 test('a new item without an order goes to the end of its category', async () => {
   const [first] = await get('/admin/categories');
   await post('/admin/items', { name: 'เมนูใหม่ล่าสุด', price: 10, category_id: first.id });
-  const inCategory = (await get('/menu')).items.filter((i) => i.category_id === first.id);
+  const inCategory = (await get('/admin/menu')).items.filter((i) => i.category_id === first.id);
   assert.equal(inCategory.at(-1).name, 'เมนูใหม่ล่าสุด');
 });
 
 test('dragging an item saves the new order of its category', async () => {
   const [first] = await get('/admin/categories');
-  const inCategory = async () => (await get('/menu')).items.filter((i) => i.category_id === first.id).map((i) => i.id);
+  const inCategory = async () => (await get('/admin/menu')).items.filter((i) => i.category_id === first.id).map((i) => i.id);
   const ids = await inCategory();
   const moved = [ids.at(-1), ...ids.slice(0, -1)];
   assert.equal((await put('/admin/menu-order', { ids: moved })).status, 200);

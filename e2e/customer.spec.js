@@ -4,7 +4,7 @@ import { api, emptyRestaurant, expect, newTable, openAdmin, picture, refresh, te
 test.afterEach(({ request }) => emptyRestaurant(request));
 
 const add = (page) => page.getByRole('dialog').getByRole('button', { name: /เพิ่มลงตะกร้า/ });
-const item = async (request, name) => (await api(request, 'GET', '/menu')).items.find((i) => i.name === name);
+const item = async (request, name) => (await api(request, 'GET', '/admin/menu')).items.find((i) => i.name === name);
 
 test('the header shows the logo and the name of the shop, which is also the title, and the table', async ({ page, request }) => {
   const table = await newTable(request, 'โต๊ะริมน้ำ');
@@ -60,7 +60,7 @@ test('the header and the categories stay in view, and the category on the screen
 test('gray shapes hold the place of the menu until it arrives', async ({ page, request }) => {
   const table = await newTable(request, 'โต๊ะเน็ตช้า');
   let answer;
-  await page.route('**/api/menu', async (route) => {
+  await page.route('**/api/tables/*/menu', async (route) => {
     await new Promise((resolve) => { answer = resolve; });
     await route.continue();
   });

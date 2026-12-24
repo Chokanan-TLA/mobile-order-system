@@ -38,7 +38,7 @@ export const tableRow = async (id) => (await get('/admin/tables')).find((t) => t
 
 // Orders `qty` of a menu item, taking the first choice of every required group.
 export async function order(table, itemName, qty = 1) {
-  const item = (await get('/menu')).items.find((i) => i.name === itemName);
+  const item = (await get('/admin/menu')).items.find((i) => i.name === itemName);
   const choices = Object.fromEntries(item.options.map((g, i) => [i, g.required ? [0] : []]));
   const { status, body } = await post('/orders', { tableToken: table.token, items: [{ menuItemId: item.id, qty, choices }] });
   if (status !== 201) throw new Error(`order failed: ${status} ${body.error}`);

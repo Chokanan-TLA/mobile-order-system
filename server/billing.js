@@ -1,5 +1,6 @@
 // What a table owes, taking its payment, clearing it, and the sales report.
-// Every function takes `db` ({ query }), so it can run inside a transaction.
+// Every function takes `db`, the database as one shop sees it (inShop in db.js).
+// Every query names that shop as $1.
 import { round2, sumMoney } from '../shared/money.js';
 import { httpError } from './pricing.js';
 
@@ -25,17 +26,18 @@ const ORDER_WITH_ITEMS = `
              'id', oi.id, 'name', oi.name, 'qty', oi.qty, 'unit_price', oi.unit_price,
              'options', oi.options, 'note', oi.note, 'line_total', oi.line_total) ORDER BY oi.id)
            FROM order_items oi WHERE oi.order_id = o.id), '[]'::json) AS items
-  FROM orders o JOIN tables t ON t.id = o.table_id`;
+  FROM orders o JOIN tables t ON t.id = o.table_id
+  WHERE o.shop_id = $1`;
 
 export async function orderById(db, orderId) {
-  const { rows } = await db.query(`${ORDER_WITH_ITEMS} WHERE o.id = $1`, [orderId]);
+  const { rows } = await db.query(`${ORDER_WITH_ITEMS} AND o.id = $2`, [db.shopId, orderId]);
   if (!rows[0]) throw httpError(404, 'ไม่พบออเดอร์');
   return rows[0];
 }
 
 // Everything ordered during this visit, for the customer's "my orders".
 export async function visitOrders(db, tableId) {
-  const { rows } = await db.query(`${ORDER_WITH_ITEMS} WHERE t.id = $1 AND ${THIS_VISIT} ORDER BY o.id DESC`, [tableId]);
+  const { rows } = await db.query(`${ORDER_WITH_ITEMS} AND t.id = $2 AND ${THIS_VISIT} ORDER BY o.id DESC`, [db.shopId, tableId]);
   return rows;
 }
 
@@ -43,7 +45,8 @@ export async function visitOrders(db, tableId) {
 // orders from an earlier visit that were not served yet.
 export async function kitchenOrders(db) {
   const { rows } = await db.query(
-    `${ORDER_WITH_ITEMS} WHERE o.status IN ('new','preparing','ready') AND (o.bill_id IS NOT NULL OR ${THIS_VISIT}) ORDER BY o.id`,
+    `${ORDER_WITH_ITEMS} AND o.status IN ('new','preparing','ready') AND (o.bill_id IS NOT NULL OR ${THIS_VISIT}) ORDER BY o.id`,
+    [db.shopId],
   );
   return rows;
 }
@@ -51,7 +54,8 @@ export async function kitchenOrders(db) {
 // Orders nobody has acknowledged in the back office or started in the kitchen.
 export async function newOrders(db) {
   const { rows } = await db.query(
-    `${ORDER_WITH_ITEMS} WHERE o.status = 'new' AND o.acked_at IS NULL AND (o.bill_id IS NOT NULL OR ${THIS_VISIT}) ORDER BY o.id`,
+    `${ORDER_WITH_ITEMS} AND o.status = 'new' AND o.acked_at IS NULL AND (o.bill_id IS NOT NULL OR ${THIS_VISIT}) ORDER BY o.id`,
+    [db.shopId],
   );
   return rows;
 }
@@ -73,7 +77,8 @@ export async function tablesOverview(db) {
              MIN(r.created_at) FILTER (WHERE r.type = 'waiter') AS waiter_requested_at,
              MIN(r.created_at) AS first_call_at
       FROM service_requests r WHERE r.table_id = t.id AND ${CURRENT_CALL}) calls
-    ORDER BY t.id`);
+    WHERE t.shop_id = $1
+    ORDER BY t.id`, [db.shopId]);
   return rows;
 }
 
@@ -81,8 +86,8 @@ export async function tablesOverview(db) {
 export async function tableCalls(db, tableId) {
   const { rows } = await db.query(
     `SELECT r.id, r.type, r.status, r.created_at FROM service_requests r JOIN tables t ON t.id = r.table_id
-     WHERE t.id = $1 AND ${CURRENT_CALL} ORDER BY r.id`,
-    [tableId],
+     WHERE r.shop_id = $1 AND t.id = $2 AND ${CURRENT_CALL} ORDER BY r.id`,
+    [db.shopId, tableId],
   );
   return rows;
 }
@@ -92,15 +97,17 @@ export async function openCalls(db) {
   const { rows } = await db.query(
     `SELECT r.id, r.type, r.status, r.created_at, r.table_id, t.name AS table_name
      FROM service_requests r JOIN tables t ON t.id = r.table_id
-     WHERE r.status = 'open' ORDER BY r.id`,
+     WHERE r.shop_id = $1 AND r.status = 'open' ORDER BY r.id`,
+    [db.shopId],
   );
   return rows;
 }
 
-// Holds the table until the transaction ends, so an order, a payment and a
-// clear of the same table happen one after the other, never in between.
-export async function lockTable(db, tableId) {
-  const { rows } = await db.query('SELECT * FROM tables WHERE id = $1 FOR UPDATE', [tableId]);
+// `lock` = 'FOR UPDATE' holds the table until the transaction ends, so an order,
+// a payment and a clear of the same table happen one after the other, never in
+// between.
+export async function tableById(db, tableId, lock = '') {
+  const { rows } = await db.query(`SELECT * FROM tables WHERE shop_id = $1 AND id = $2 ${lock}`, [db.shopId, tableId]);
   if (!rows[0]) throw httpError(404, 'ไม่พบโต๊ะ');
   return rows[0];
 }
@@ -110,8 +117,8 @@ export async function lockTable(db, tableId) {
 // being cancelled by the kitchen) until the transaction ends.
 export async function currentBill(db, table, { lock = false } = {}) {
   const { rows: orders } = await db.query(
-    `${ORDER_WITH_ITEMS} WHERE t.id = $1 AND ${UNPAID} ORDER BY o.id ${lock ? 'FOR UPDATE OF o' : ''}`,
-    [table.id],
+    `${ORDER_WITH_ITEMS} AND t.id = $2 AND ${UNPAID} ORDER BY o.id ${lock ? 'FOR UPDATE OF o' : ''}`,
+    [db.shopId, table.id],
   );
   const lines = new Map();
   for (const it of orders.flatMap((o) => o.items)) {
@@ -140,7 +147,7 @@ export async function currentBill(db, table, { lock = false } = {}) {
 // the staff confirmed: an order that came in after that must not be billed or
 // cancelled without them knowing.
 async function takeBill(db, tableId, seenTotal) {
-  const table = await lockTable(db, tableId);
+  const table = await tableById(db, tableId, 'FOR UPDATE');
   const bill = await currentBill(db, table, { lock: true });
   if (seenTotal !== undefined && Number(seenTotal) !== bill.total) {
     throw httpError(409, `ยอดของ${table.name}เพิ่งเปลี่ยนเป็น ${bill.total.toLocaleString('en-US')} บาท กรุณาตรวจรายการอีกครั้ง`);
@@ -149,10 +156,14 @@ async function takeBill(db, tableId, seenTotal) {
 }
 
 async function startNewVisit(db, tableId) {
-  await db.query(`UPDATE service_requests SET status = 'done', handled_at = now() WHERE table_id = $1 AND status = 'open'`, [tableId]);
+  await db.query(
+    `UPDATE service_requests SET status = 'done', handled_at = now() WHERE shop_id = $1 AND table_id = $2 AND status = 'open'`,
+    [db.shopId, tableId],
+  );
   // clock_timestamp(), not now(): now() is when the transaction began, which
   // can be before the last order that was waiting for the table's lock.
-  const { rows } = await db.query('UPDATE tables SET session_started_at = clock_timestamp() WHERE id = $1 RETURNING *', [tableId]);
+  const { rows } = await db.query(
+    'UPDATE tables SET session_started_at = clock_timestamp() WHERE shop_id = $1 AND id = $2 RETURNING *', [db.shopId, tableId]);
   return rows[0];
 }
 
@@ -172,12 +183,12 @@ export async function checkout(db, tableId, { method, seenTotal, received }) {
   let saved = { id: null, bill_no: null, paid_at: null, cash_received: null };
   if (order_ids.length) {
     ({ rows: [saved] } = await db.query(
-      `INSERT INTO bills (table_id, table_name, order_count, total, items, opened_at, paid_at, payment_method, cash_received)
-       VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp(),$7,$8) RETURNING id, bill_no, paid_at, cash_received`,
-      [bill.table_id, bill.table_name, bill.order_count, bill.total, JSON.stringify(bill.items), bill.opened_at, method,
+      `INSERT INTO bills (shop_id, table_id, table_name, order_count, total, items, opened_at, paid_at, payment_method, cash_received)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp(),$8,$9) RETURNING id, bill_no, paid_at, cash_received`,
+      [db.shopId, bill.table_id, bill.table_name, bill.order_count, bill.total, JSON.stringify(bill.items), bill.opened_at, method,
         cashReceived(method, received, bill.total)],
     ));
-    await db.query('UPDATE orders SET bill_id = $1 WHERE id = ANY($2::int[])', [saved.id, order_ids]);
+    await db.query('UPDATE orders SET bill_id = $2 WHERE shop_id = $1 AND id = ANY($3::int[])', [db.shopId, saved.id, order_ids]);
   }
   await startNewVisit(db, bill.table_id);
   return { ...bill, ...saved, payment_method: method };
@@ -187,7 +198,8 @@ export async function checkout(db, tableId, { method, seenTotal, received }) {
 // is unpaid, so it leaves the kitchen and is never counted, and free the table.
 export async function clearTable(db, tableId, { seenTotal }) {
   const bill = await takeBill(db, tableId, seenTotal);
-  await db.query(`UPDATE orders SET status = 'cancelled', updated_at = now() WHERE id = ANY($1::int[])`, [bill.order_ids]);
+  await db.query(
+    `UPDATE orders SET status = 'cancelled', updated_at = now() WHERE shop_id = $1 AND id = ANY($2::int[])`, [db.shopId, bill.order_ids]);
   const table = await startNewVisit(db, bill.table_id);
   return { ...table, cancelled_orders: bill.order_count, cancelled_total: bill.total };
 }
@@ -208,28 +220,29 @@ function periodRange(group, year, month) {
 // paid yet is reported separately.
 export async function salesReport(db, { group, year, month }) {
   const range = periodRange(group, year, month);
-  const paidInRange = range.length
-    ? `b.paid_at >= $1::timestamp AT TIME ZONE '${TZ}' AND b.paid_at < $2::timestamp AT TIME ZONE '${TZ}'` : 'TRUE';
+  const params = [db.shopId, ...range];
+  const paidInRange = `b.shop_id = $1${range.length
+    ? ` AND b.paid_at >= $2::timestamp AT TIME ZONE '${TZ}' AND b.paid_at < $3::timestamp AT TIME ZONE '${TZ}'` : ''}`;
   const inRange = `WHERE ${paidInRange} AND b.voided_at IS NULL`;
   const startOf = (unit) => `date_trunc('${unit}', now() AT TIME ZONE '${TZ}') AT TIME ZONE '${TZ}'`;
 
   const { rows: buckets } = await db.query(
     `SELECT to_char(b.paid_at AT TIME ZONE '${TZ}', '${FORMAT[group]}') AS period, COUNT(*)::int AS bills, ${money('SUM(b.total)')} AS revenue
-     FROM bills b ${inRange} GROUP BY 1 ORDER BY 1`, range);
+     FROM bills b ${inRange} GROUP BY 1 ORDER BY 1`, params);
   const { rows: top } = await db.query(
     `SELECT it->>'name' AS name, SUM((it->>'qty')::int)::int AS qty, ${money(`SUM((it->>'line_total')::numeric)`)} AS revenue
      FROM bills b CROSS JOIN jsonb_array_elements(b.items) it ${inRange}
-     GROUP BY 1 ORDER BY revenue DESC, qty DESC LIMIT 10`, range);
+     GROUP BY 1 ORDER BY revenue DESC, qty DESC LIMIT 10`, params);
   const { rows: payments } = await db.query(
     `SELECT b.payment_method AS method, COUNT(*)::int AS bills, ${money('SUM(b.total)')} AS total
-     FROM bills b ${inRange} GROUP BY 1 ORDER BY 1`, range);
+     FROM bills b ${inRange} GROUP BY 1 ORDER BY 1`, params);
   const { rows: [quick] } = await db.query(
     `SELECT ${money(`SUM(b.total) FILTER (WHERE b.paid_at >= ${startOf('day')})`)} AS today,
             ${money(`SUM(b.total) FILTER (WHERE b.paid_at >= ${startOf('month')})`)} AS this_month,
             ${money('SUM(b.total)')} AS this_year
-     FROM bills b WHERE b.paid_at >= ${startOf('year')} AND b.voided_at IS NULL`);
+     FROM bills b WHERE b.shop_id = $1 AND b.paid_at >= ${startOf('year')} AND b.voided_at IS NULL`, [db.shopId]);
   const { rows: [voided] } = await db.query(
-    `SELECT COUNT(*)::int AS bills, ${money('SUM(b.total)')} AS total FROM bills b WHERE ${paidInRange} AND b.voided_at IS NOT NULL`, range);
+    `SELECT COUNT(*)::int AS bills, ${money('SUM(b.total)')} AS total FROM bills b WHERE ${paidInRange} AND b.voided_at IS NOT NULL`, params);
   // outstanding: on a table now, not paid yet. unbilled: left over from tables
   // that were cleared before clearing cancelled their orders, or before bills
   // existed.
@@ -239,7 +252,8 @@ export async function salesReport(db, { group, year, month }) {
             ${money(`SUM(o.total) FILTER (WHERE ${THIS_VISIT})`)} AS total,
             COUNT(*) FILTER (WHERE NOT ${THIS_VISIT})::int AS old_orders,
             ${money(`SUM(o.total) FILTER (WHERE NOT ${THIS_VISIT})`)} AS old_total
-     FROM orders o JOIN tables t ON t.id = o.table_id WHERE o.bill_id IS NULL AND o.status <> 'cancelled'`);
+     FROM orders o JOIN tables t ON t.id = o.table_id
+     WHERE o.shop_id = $1 AND o.bill_id IS NULL AND o.status <> 'cancelled'`, [db.shopId]);
   const sum = (key) => sumMoney(buckets.map((b) => b[key]));
   return {
     group, year, month, buckets, top, payments, quick,

@@ -1,6 +1,6 @@
 // Database layer: Postgres (Neon or any Postgres) when DATABASE_URL is set,
 // otherwise an embedded PGlite database for local development.
-import { migrate, linkOldBills } from './schema.js';
+import { linkOldBills, migrate, SHOP_ROLE } from './schema.js';
 
 let clientPromise;
 
@@ -18,11 +18,11 @@ async function createClient() {
     pool.on('error', (err) => console.error('Idle database connection closed:', err.message));
     return {
       query: (text, params) => pool.query(text, params),
-      async tx(fn) {
+      async tx(fn, start = '') {
         const conn = await pool.connect();
         let broken;
         try {
-          await conn.query('BEGIN');
+          await conn.query(`BEGIN; ${start}`); // in one message to the database
           const result = await fn(conn);
           await conn.query('COMMIT');
           return result;
@@ -47,7 +47,13 @@ async function createClient() {
   }
   const db = dataDir === 'memory' ? new PGlite() : new PGlite(dataDir);
   await db.waitReady;
-  return { query: (text, params) => db.query(text, params), tx: (fn) => db.transaction(fn) };
+  return {
+    query: (text, params) => db.query(text, params),
+    tx: (fn, start = '') => db.transaction(async (conn) => {
+      if (start) await conn.exec(start);
+      return fn(conn);
+    }),
+  };
 }
 
 async function init() {
@@ -65,14 +71,25 @@ export function getDb() {
   return clientPromise;
 }
 
+// Sees every shop. Only for what is not about one shop, or to find out which
+// shop something belongs to. Everything else goes through inShop().
 export async function query(text, params = []) {
   const db = await getDb();
   return db.query(text, params);
 }
 
-// Runs fn(db) in one transaction: everything it does with `db` is saved, or
-// nothing is. Use only `db` inside, never the global query() above.
-export async function tx(fn) {
+// Runs fn(db) for one shop, in one transaction: everything it does with `db` is
+// saved, or nothing is. Use only `db` inside, never the global query() above.
+//
+// Every query says itself which shop it is about (db.shopId). In case one
+// forgets, the database shows this transaction only the rows of this shop: see
+// 008-row-security in schema.js. SET LOCAL ends with the transaction, so the
+// next one on the same connection starts without a shop.
+export async function inShop(shopId, fn) {
+  if (!Number.isSafeInteger(shopId) || shopId < 1) throw new Error(`Not a shop: ${shopId}`);
   const db = await getDb();
-  return db.tx(fn);
+  return db.tx(
+    (conn) => fn({ shopId, query: (text, params) => conn.query(text, params) }),
+    `SET LOCAL ROLE ${SHOP_ROLE}; SET LOCAL app.shop_id = '${shopId}'`,
+  );
 }

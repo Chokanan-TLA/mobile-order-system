@@ -26,9 +26,9 @@ async function databaseBeforeShops() {
 const orderAsBefore = async (db) => (await db.rows('INSERT INTO orders (table_id, note, total) VALUES (1, $1, 15) RETURNING id', ['']))[0].id;
 const billAsBefore = async (db) => (await db.rows(
   `INSERT INTO bills (table_id, table_name, order_count, total, opened_at, payment_method) VALUES (1, 'โต๊ะ 1', 1, 15, now(), 'cash') RETURNING id`))[0].id;
-const saveSettingAsBefore = (db, name) => db.rows(
+const saveSettingAsBefore = (db, name, conflict = 'shop_id, key') => db.rows(
   `INSERT INTO settings (key, value, updated_at) VALUES ('shop', $1, now())
-   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify({ name })]);
+   ON CONFLICT (${conflict}) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify({ name })]);
 
 const numbers = async (db, table, column) => Object.fromEntries((await db.rows(`SELECT id, ${column} FROM ${table} ORDER BY id`)).map((r) => [r.id, r[column]]));
 
@@ -45,7 +45,7 @@ async function shopInUse() {
   await billAsBefore(db);
   await db.rows(`INSERT INTO service_requests (table_id, type) VALUES (1, 'bill')`);
   await db.rows(`INSERT INTO images (id, mime, data) VALUES ('abc', 'image/png', '\\x00')`);
-  await saveSettingAsBefore(db, 'ครัวบ้านสวน');
+  await saveSettingAsBefore(db, 'ครัวบ้านสวน', 'key');
   return db;
 }
 
@@ -184,4 +184,30 @@ test('people can work in several shops, with one role in each', async () => {
   await assert.rejects(join(1, 'kitchen'), /shop_members_pkey/);
   await assert.rejects(db.rows(`UPDATE shop_members SET role = 'boss'`), /role/);
   await assert.rejects(db.rows(`INSERT INTO users (name, email) VALUES ('อีกคน', 'somchai@EXAMPLE.com')`), /users_email_idx/);
+});
+
+test('a row can only belong to rows of its own shop, and deleting still leaves the past alone', async () => {
+  const db = await shopInUse();
+  await migrate(db.client);
+  await db.rows(`INSERT INTO shops (slug) VALUES ('second')`);
+  for (const table of ['menu_items', 'orders', 'order_items', 'service_requests', 'bills']) {
+    await assert.rejects(db.rows(`UPDATE ${table} SET shop_id = 2`), /foreign key/, table);
+  }
+  const constraints = await db.rows(`SELECT conrelid::regclass::text || ' ' || pg_get_constraintdef(oid) AS rule FROM pg_constraint
+    WHERE contype = 'f' AND confrelid NOT IN ('shops'::regclass, 'users'::regclass) ORDER BY 1`);
+  assert.deepEqual(constraints.map((c) => c.rule), [
+    'bills FOREIGN KEY (shop_id, table_id) REFERENCES tables(shop_id, id) ON DELETE SET NULL (table_id)',
+    'menu_items FOREIGN KEY (shop_id, category_id) REFERENCES categories(shop_id, id) ON DELETE SET NULL (category_id)',
+    'order_items FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE SET NULL (menu_item_id)',
+    'order_items FOREIGN KEY (shop_id, order_id) REFERENCES orders(shop_id, id) ON DELETE CASCADE',
+    'orders FOREIGN KEY (shop_id, bill_id) REFERENCES bills(shop_id, id) ON DELETE SET NULL (bill_id)',
+    'orders FOREIGN KEY (shop_id, table_id) REFERENCES tables(shop_id, id) ON DELETE CASCADE',
+    'service_requests FOREIGN KEY (shop_id, table_id) REFERENCES tables(shop_id, id) ON DELETE CASCADE',
+  ]);
+
+  await db.rows('UPDATE order_items SET menu_item_id = 1');
+  await db.rows('DELETE FROM categories');
+  assert.deepEqual(await db.rows('SELECT shop_id, category_id FROM menu_items'), [{ shop_id: 1, category_id: null }]);
+  await db.rows('DELETE FROM menu_items');
+  assert.deepEqual(await db.rows('SELECT shop_id, menu_item_id, name FROM order_items'), [{ shop_id: 1, menu_item_id: null, name: 'น้ำเปล่า' }]);
 });
