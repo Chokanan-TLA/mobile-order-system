@@ -10,6 +10,7 @@ import Skeleton from '../../components/Skeleton.jsx';
 import SortableList from '../../components/SortableList.jsx';
 import Switch from '../../components/Switch.jsx';
 import { toast } from '../../components/Toast.jsx';
+import { useAdmin } from '../Admin.jsx';
 import ItemEditor, { newItem } from './ItemEditor.jsx';
 
 const NO_CATEGORY = { id: null, name: 'ไม่มีหมวดหมู่' };
@@ -21,6 +22,7 @@ const matches = (item, { text, category, status }) =>
   && (status === 'all' || item.available === (status === 'on'));
 
 export default function MenuPage() {
+  const mayEdit = useAdmin().me.can.includes('menu'); // the others only switch dishes on and off
   const { data: menu, setData: setMenu, error, reload } = useLoad('/admin/menu');
   const [filter, setFilter] = useState(NO_FILTER);
   const [editing, setEditing] = useState(null);
@@ -33,7 +35,7 @@ export default function MenuPage() {
   // The page already shows the change. Takes it back when it was not saved.
   const save = async (path, options, done, undo) => {
     try {
-      await api(path, { ...options, staff: true });
+      await api(path, options);
       toast(done);
     } catch (e) {
       undo?.();
@@ -65,13 +67,13 @@ export default function MenuPage() {
   const filtered = JSON.stringify(filter) !== JSON.stringify(NO_FILTER);
   const shown = groups.reduce((n, g) => n + g.items.length, 0);
   // With some items hidden, "one place up" would not say where that is.
-  const canSort = !filter.text.trim() && filter.status === 'all';
+  const canSort = mayEdit && !filter.text.trim() && filter.status === 'all';
 
   return (
     <>
       <div className="page-head">
         <h2>เมนูทั้งหมด ({items.length})</h2>
-        <Button kind="primary" icon="plus" onClick={() => setEditing(newItem(filter.category === 'all' ? categories[0]?.id : filter.category))}>เพิ่มเมนู</Button>
+        {mayEdit && <Button kind="primary" icon="plus" onClick={() => setEditing(newItem(filter.category === 'all' ? categories[0]?.id : filter.category))}>เพิ่มเมนู</Button>}
       </div>
       <div className="toolbar">
         <label className="search">
@@ -90,9 +92,9 @@ export default function MenuPage() {
         </select>
       </div>
 
-      <p className="muted small">
+      {mayEdit && <p className="muted small">
         {canSort ? 'ลากปุ่มจุดหน้าเมนูเพื่อเรียงลำดับ ลูกค้าจะเห็นตามลำดับนี้' : 'ล้างคำค้นหาและสถานะก่อน จึงจะลากเรียงลำดับได้'}
-      </p>
+      </p>}
 
       {groups.map(({ category, items: list }) => (list.length > 0 || !filtered) && (
         <section key={category.id} className="menu-group">
@@ -115,8 +117,8 @@ export default function MenuPage() {
                 <span className="item-price">{baht(item.price)}</span>
                 <div className="item-controls">
                   <Switch checked={item.available} onChange={(on) => setAvailable(item, on)} label={`เปิดขาย ${item.name}`} on="ขายอยู่" off="หมด" />
-                  <Button icon="edit" className="small" aria-label={`แก้ไข ${item.name}`} onClick={() => setEditing(structuredClone(item))}>แก้ไข</Button>
-                  <Button kind="ghost" icon="trash" className="small" aria-label={`ลบ ${item.name}`} onClick={() => remove(item)}>ลบ</Button>
+                  {mayEdit && <Button icon="edit" className="small" aria-label={`แก้ไข ${item.name}`} onClick={() => setEditing(structuredClone(item))}>แก้ไข</Button>}
+                  {mayEdit && <Button kind="ghost" icon="trash" className="small" aria-label={`ลบ ${item.name}`} onClick={() => remove(item)}>ลบ</Button>}
                 </div>
               </>
             )}

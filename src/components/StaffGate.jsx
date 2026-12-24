@@ -1,58 +1,51 @@
-import { useState } from 'react';
-import { api, getPin, setPin } from '../api.js';
-import Button from './Button.jsx';
+import { useEffect, useState } from 'react';
+import { alertDialog } from './Dialog.jsx';
+import { knownSession, forgetSession, loadSession, signOut } from '../session.js';
 import HomeScreenApp from './HomeScreenApp.jsx';
+import Loading from './Loading.jsx';
+import SignIn from './SignIn.jsx';
 
-// Asks for the staff PIN once per device and remembers it. The page behind it
-// opens right away with a remembered PIN: the server checks the PIN with every
-// request, and the page calls `expired` when it is no longer the right one.
+// Shows a staff page to who is signed in, and otherwise the page to sign in.
 // `app` ('kitchen' or 'admin') is the app that lands on the home screen, also when
-// somebody adds it before signing in.
+// somebody adds it before signing in. The children get { me, logout, expired }:
+// `me` is { id, name, email, role, can }, and the page calls `expired` when the
+// server no longer lets it in.
 export default function StaffGate({ title, app, children }) {
-  const [signedIn, setSignedIn] = useState(() => Boolean(getPin()));
-  const [pin, setPinInput] = useState('');
-  const [checking, setChecking] = useState(false);
+  const [info, setInfo] = useState(knownSession);
   const [error, setError] = useState('');
+  const [why, setWhy] = useState(''); // why somebody has to sign in again
 
-  const signOut = (why) => {
-    setPin('');
-    setPinInput('');
-    setError(why);
-    setSignedIn(false);
-  };
-  if (signedIn) {
-    return (
-      <>
-        <HomeScreenApp name={app} />
-        {children({ logout: () => signOut(''), expired: () => signOut('PIN นี้ใช้ไม่ได้แล้ว กรุณาใส่ PIN ใหม่') })}
-      </>
-    );
-  }
-
-  const signIn = async (e) => {
-    e.preventDefault();
-    setChecking(true);
-    setPin(pin);
+  const load = async (reason = '') => {
+    setError('');
     try {
-      await api('/staff/login', { method: 'POST', staff: true });
-      setSignedIn(true);
-    } catch (err) {
-      setPin('');
-      setError(err.message);
+      const next = await loadSession();
+      setWhy(next.user ? '' : reason);
+      setInfo(next);
+    } catch (e) {
+      setError(e.message);
     }
-    setChecking(false);
+  };
+  useEffect(() => { if (!info) load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const logout = async () => {
+    try {
+      await signOut();
+      await load();
+    } catch (e) {
+      alertDialog(e.message, { title: 'ออกจากระบบไม่สำเร็จ' });
+    }
+  };
+  const expired = () => {
+    forgetSession();
+    load('หมดเวลาเข้าใช้งานแล้ว กรุณาเข้าสู่ระบบอีกครั้ง');
   };
 
   return (
-    <div className="center-msg">
+    <>
       <HomeScreenApp name={app} />
-      <form className="pin-box" onSubmit={signIn}>
-        <h2>{title}</h2>
-        <p className="muted">ใส่ PIN พนักงาน</p>
-        <input type="password" inputMode="numeric" aria-label="PIN พนักงาน" autoFocus value={pin} onChange={(e) => setPinInput(e.target.value)} />
-        {error && <p className="error" role="alert">{error}</p>}
-        <Button kind="primary" type="submit" className="block" loading={checking}>เข้าสู่ระบบ</Button>
-      </form>
-    </div>
+      {!info && <div className="center-msg"><Loading error={error} onRetry={() => load()} /></div>}
+      {info?.user && children({ me: info.user, logout, expired })}
+      {info && !info.user && <SignIn title={title} info={info} why={why} onSignedIn={() => loadSession().then(setInfo)} />}
+    </>
   );
 }

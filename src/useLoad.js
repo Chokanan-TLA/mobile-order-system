@@ -12,7 +12,7 @@ export function useLoad(path) {
     setState((s) => ({ ...s, loading: true }));
     let next;
     try {
-      next = { data: await api(path, { staff: true }), error: '', loading: false };
+      next = { data: await api(path), error: '', loading: false };
     } catch (e) {
       next = { error: e.message, loading: false };
     }

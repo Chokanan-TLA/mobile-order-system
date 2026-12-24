@@ -23,12 +23,13 @@ export default function Kitchen() {
   return <StaffGate title="หน้าจอครัว (KDS)" app="kitchen">{(gate) => <Board {...gate} />}</StaffGate>;
 }
 
-function Board({ logout, expired }) {
+function Board({ me, logout, expired }) {
+  // Others may only cancel what nobody has started on or paid for, like the server says.
+  const mayCancel = (order) => me.can.includes('void') || !order.paid;
   const sound = useAlertSound('kitchen');
   const now = useNow();
   const [tab, setTab] = useState('new'); // the column shown on phones
   const { data: board, error, change } = useLiveData('/kitchen/live', 3000, {
-    staff: true,
     onData: ({ orders, requests }) => sound.announce([...orders.map((o) => `order-${o.id}`), ...requests.map((r) => `call-${r.id}`)]),
     onSignedOut: expired,
   });
@@ -44,12 +45,12 @@ function Board({ logout, expired }) {
       ...b,
       orders: b.orders.map((o) => (o.id === order.id ? { ...o, status } : o)).filter((o) => COLUMNS.some((c) => c.status === o.status)),
     }),
-    () => api(`/orders/${order.id}/status`, { method: 'PATCH', body: { status }, staff: true }),
+    () => api(`/orders/${order.id}/status`, { method: 'PATCH', body: { status } }),
     `ออเดอร์ ${orderNumber(order)} ${order.table_name}: ${STATUS_LABEL[status]}`,
   );
   const acknowledge = (request) => change(
     (b) => ({ ...b, requests: b.requests.filter((r) => r.id !== request.id) }),
-    () => api(`/staff/requests/${request.id}`, { method: 'PATCH', body: {}, staff: true }),
+    () => api(`/staff/requests/${request.id}`, { method: 'PATCH', body: {} }),
     `รับทราบ${request.table_name} แล้ว`,
   );
   const cancel = async (o) => {
@@ -64,7 +65,7 @@ function Board({ logout, expired }) {
   return (
     <div className="kds">
       <header className="kds-header">
-        <Link className="btn ghost" to="/admin" aria-label="กลับหลังร้าน"><Icon name="back" /><span className="desktop-text">หลังร้าน</span></Link>
+        {me.can.includes('bills') && <Link className="btn ghost" to="/admin" aria-label="กลับหลังร้าน"><Icon name="back" /><span className="desktop-text">หลังร้าน</span></Link>}
         <h1 className="grow">ครัว<span className="desktop-text"> · Kitchen Display</span></h1>
         <div className="row gap">
           <SoundButton sound={sound} />
@@ -101,7 +102,7 @@ function Board({ logout, expired }) {
             return (
               <section key={col.status} className={`kds-col st-${col.status}`}>
                 <h2>{col.title} <span className="count">{orders.length}</span></h2>
-                {orders.map((o) => <Ticket key={o.id} order={o} column={col} now={now} onMove={move} onCancel={cancel} />)}
+                {orders.map((o) => <Ticket key={o.id} order={o} column={col} now={now} onMove={move} onCancel={mayCancel(o) ? cancel : null} />)}
                 {orders.length === 0 && <p className="muted center small">{col.none}</p>}
               </section>
             );
@@ -138,7 +139,7 @@ function Ticket({ order: o, column, now, onMove, onCancel }) {
       {o.note && <div className="note"><Icon name="warning" size={16} />หมายเหตุ: {o.note}</div>}
       <div className="ticket-actions">
         <span className="muted small">{baht(o.total)}</span>
-        {column.status === 'new' && <Button kind="ghost" onClick={() => onCancel(o)}>ยกเลิก</Button>}
+        {column.status === 'new' && onCancel && <Button kind="ghost" onClick={() => onCancel(o)}>ยกเลิก</Button>}
         <Button onClick={() => onMove(o, column.next)}>{column.action}</Button>
       </div>
     </article>

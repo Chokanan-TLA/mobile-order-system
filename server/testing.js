@@ -2,26 +2,30 @@
 import { after, before } from 'node:test';
 import app from './app.js';
 import { query } from './db.js';
+import { person } from './testAccounts.js';
 
 process.env.PGLITE_DIR = 'memory'; // read when the first query runs
-process.env.ADMIN_PIN = 'test-pin';
 
 let server;
+let owner; // makes the requests below
 before(async () => {
   // Ids far away from the numbers that people see, so a test notices when one
   // is used for the other.
   await query(`SELECT setval('orders_id_seq', 5000), setval('bills_id_seq', 7000)`);
+  owner = await person();
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
 });
 after(() => server.close());
+
+export const staffHeaders = () => owner.headers;
 
 export const base = () => `http://localhost:${server.address().port}/api`;
 
 async function request(method, path, body) {
   const res = await fetch(base() + path, {
     method,
-    headers: { 'content-type': 'application/json', 'x-admin-pin': 'test-pin' },
+    headers: owner.headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, body: await res.json() };

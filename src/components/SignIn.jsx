@@ -1,0 +1,130 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../api.js';
+import { ROLE_LABEL } from '../session.js';
+import Button from './Button.jsx';
+import PasswordField from './PasswordField.jsx';
+
+// The ways to sign in: a PIN of one's own on a device of the shop, an email
+// address with a password, and until the owner closes it the PIN everybody shares.
+const WAYS = { people: 'เข้าด้วยชื่อและ PIN', email: 'เข้าด้วยอีเมล', shared: 'เข้าด้วย PIN ร้านแบบเดิม' };
+
+// `info` is what the server says about this browser (session.js).
+export default function SignIn({ title, info, why, onSignedIn }) {
+  const { device, shared_pin: sharedPin, setup } = info;
+  const open = [device && 'people', 'email', sharedPin && 'shared'].filter(Boolean);
+  const [way, setWay] = useState(device ? 'people' : sharedPin ? 'shared' : 'email');
+  const [error, setError] = useState(why);
+  const [checking, setChecking] = useState(false);
+
+  const signIn = async (path, body) => {
+    setChecking(true);
+    setError('');
+    try {
+      await api(`/staff/${path}`, { method: 'POST', body });
+      await onSignedIn();
+    } catch (e) {
+      setError(e.message);
+      setChecking(false);
+      throw e;
+    }
+  };
+  const Way = { people: People, email: Email, shared: SharedPin }[way];
+
+  return (
+    <div className="center-msg">
+      <div className="pin-box">
+        <h1>{title}</h1>
+        {device && <p className="muted">{device.shop_name || 'ร้านของคุณ'} · {device.name}</p>}
+        <Way
+          key={way} device={device} checking={checking} signIn={signIn} clearError={() => setError('')}
+          error={error && <p className="error" role="alert">{error}</p>}
+        />
+        <div className="other-ways">
+          {open.filter((w) => w !== way).map((w) => (
+            <Button key={w} kind="ghost" onClick={() => { setWay(w); setError(''); }}>{WAYS[w]}</Button>
+          ))}
+          {setup && <Link className="btn ghost" to="/setup">ตั้งบัญชีเจ้าของร้าน</Link>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PinForm({ label, checking, error, onSubmit }) {
+  const [pin, setPin] = useState('');
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!pin || checking) return;
+    await onSubmit(pin).catch(() => setPin(''));
+  };
+  return (
+    <form onSubmit={submit}>
+      <input
+        className="pin" type="password" inputMode="numeric" autoComplete="off" aria-label={label} autoFocus
+        value={pin} onChange={(e) => setPin(e.target.value)}
+      />
+      {error}
+      <Button kind="primary" type="submit" className="block" loading={checking}>เข้าสู่ระบบ</Button>
+    </form>
+  );
+}
+
+function SharedPin({ checking, error, signIn }) {
+  return (
+    <>
+      <p className="muted">ใส่ PIN พนักงาน</p>
+      <PinForm label="PIN พนักงาน" checking={checking} error={error} onSubmit={(pin) => signIn('shared-pin', { pin })} />
+    </>
+  );
+}
+
+function People({ device, checking, error, signIn, clearError }) {
+  const [person, setPerson] = useState(null);
+  if (!device.people.length) return <>{error}<p className="muted">ยังไม่มีแคชเชียร์หรือพนักงานครัว ให้เจ้าของร้านเพิ่มที่ หลังร้าน &gt; พนักงาน</p></>;
+  if (!person) {
+    return (
+      <>
+        <p className="muted">แตะชื่อของคุณ</p>
+        {error}
+        <ul className="plain people-pick">
+          {device.people.map((p) => (
+            <li key={p.id}>
+              <Button className="block" onClick={() => { setPerson(p); clearError(); }}>
+                <span className="grow one-line">{p.name}</span><span className="muted small">{ROLE_LABEL[p.role]}</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+  return (
+    <>
+      <p>PIN ของ <strong>{person.name}</strong></p>
+      <PinForm label={`PIN ของ ${person.name}`} checking={checking} error={error} onSubmit={(pin) => signIn('pin', { user_id: person.id, pin })} />
+      <Button kind="ghost" icon="back" onClick={() => { setPerson(null); clearError(); }}>เลือกชื่อใหม่</Button>
+    </>
+  );
+}
+
+function Email({ checking, error, signIn }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const submit = (e) => {
+    e.preventDefault();
+    if (email.trim() && password && !checking) signIn('sign-in', { email, password }).catch(() => {});
+  };
+  return (
+    <form onSubmit={submit} noValidate>
+      <label className="field">
+        <span>อีเมล</span>
+        <input type="email" autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+      </label>
+      <PasswordField label="รหัสผ่าน" value={password} onChange={setPassword} />
+      {error}
+      <Button kind="primary" type="submit" className="block" loading={checking}>เข้าสู่ระบบ</Button>
+      <p className="muted small">สำหรับเจ้าของร้านและผู้จัดการ ลืมรหัสผ่านให้เจ้าของร้านออกลิงก์ใหม่ให้</p>
+    </form>
+  );
+}

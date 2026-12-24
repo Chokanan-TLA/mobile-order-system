@@ -120,7 +120,7 @@ function SettingsForm({ saved }) {
         qr_payload: form.qr_payload,
       };
       if (picture !== undefined) payment.qr_image = picture;
-      const s = await api('/admin/settings', { method: 'PUT', body: { shop_name: form.shop_name, logo, payment }, staff: true });
+      const s = await api('/admin/settings', { method: 'PUT', body: { shop_name: form.shop_name, logo, payment } });
       setStored(formOf(s));
       setForm(formOf(s));
       setLogo(undefined);

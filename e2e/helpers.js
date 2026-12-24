@@ -7,18 +7,20 @@ export { expect };
 // files can run at the same time without seeing each other's orders.
 export const test = base.extend({
   site: [async ({}, use) => { // eslint-disable-line no-empty-pattern
-    const site = await startSite();
-    await use(site.url);
+    site = await startSite();
+    owner = await site.person();
+    await use(site);
     site.close();
-  }, { scope: 'worker' }],
-  baseURL: ({ site }, use) => use(site),
+  }, { scope: 'worker', auto: true }],
+  baseURL: ({ site: { url } }, use) => use(url),
 });
 
-const headers = { 'x-admin-pin': '1234' };
+let site; // of this worker: { url, query(), person(), device(), session(), close() }
+let owner; // makes the requests of api()
 
 // Calls the API as staff, to prepare data for a test.
 export async function api(request, method, path, data) {
-  const res = await request.fetch(`/api${path}`, { method, headers, data });
+  const res = await request.fetch(`/api${path}`, { method, headers: { cookie: owner.cookie }, data });
   expect(res.ok(), `${method} ${path} -> ${res.status()}`).toBe(true);
   return res.json();
 }
@@ -50,9 +52,16 @@ export async function emptyRestaurant(request) {
   for (const o of await api(request, 'GET', '/kitchen/orders')) await setStatus(request, o, 'served');
 }
 
-// Opens a staff page, already signed in.
-export async function openAdmin(page, path = '/admin') {
-  await page.addInitScript(() => localStorage.setItem('staff-pin', '1234'));
+// Gives a browser the cookie of a session or a device (testAccounts.js).
+export async function useCookie(page, cookie) {
+  const [name, value] = cookie.split('=');
+  await page.context().addCookies([{ name, value, domain: 'localhost', path: '/api', httpOnly: true, sameSite: 'Lax' }]);
+}
+
+// Opens a staff page, already signed in. Everybody gets a session of their own,
+// so signing out in one test does not matter to the next.
+export async function openAdmin(page, path = '/admin', role = 'owner') {
+  await useCookie(page, role === 'owner' ? await site.session({ userId: owner.id }) : (await site.person({ role })).cookie);
   await page.goto(path);
 }
 

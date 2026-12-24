@@ -9,7 +9,7 @@ import Loading from '../../components/Loading.jsx';
 import Skeleton from '../../components/Skeleton.jsx';
 import { toast } from '../../components/Toast.jsx';
 import { useAdmin } from '../Admin.jsx';
-import SubTabs, { TABLE_VIEWS } from './SubTabs.jsx';
+import SubTabs from './SubTabs.jsx';
 
 const STATES = { free: 'ว่าง', busy: 'มีออเดอร์', waiter: 'เรียกพนักงาน', bill: 'ขอเช็คบิล' };
 const CALL_ICONS = { bill: 'bill', waiter: 'bell' };
@@ -21,7 +21,7 @@ function statesOf(table) {
 }
 
 export default function TablesPage() {
-  const { tables, requests, reload, acknowledge, openBill } = useAdmin();
+  const { me, tables, requests, reload, acknowledge, openBill } = useAdmin();
   const [filter, setFilter] = useState('all');
   const [busy, setBusy] = useState(null); // the id of the table whose "clear" waits for the server
   const now = useNow();
@@ -30,7 +30,7 @@ export default function TablesPage() {
   const clearTable = async (t) => {
     setBusy(t.id);
     try {
-      const bill = await api(`/admin/tables/${t.id}/bill`, { staff: true });
+      const bill = await api(`/admin/tables/${t.id}/bill`);
       setBusy(null);
       const message = [
         bill.unserved > 0 && `มีออเดอร์ค้างในครัว ${bill.unserved} ออเดอร์ รวม ${baht(bill.unserved_total)} จะหายจากจอครัวทันที`,
@@ -40,7 +40,7 @@ export default function TablesPage() {
       ].filter(Boolean).join('\n\n');
       if (await confirmDialog(message, { title: `เคลียร์${t.name}?`, danger: true, okText: 'เคลียร์โต๊ะ' })) {
         setBusy(t.id);
-        await api(`/admin/tables/${t.id}/clear`, { method: 'POST', body: { total: bill.total }, staff: true });
+        await api(`/admin/tables/${t.id}/clear`, { method: 'POST', body: { total: bill.total } });
         toast(`เคลียร์${t.name} แล้ว พร้อมรับลูกค้าใหม่`);
         await reload();
       }
@@ -51,7 +51,7 @@ export default function TablesPage() {
     setBusy(null);
   };
 
-  const views = <SubTabs views={TABLE_VIEWS} label="มุมมองโต๊ะ" />;
+  const views = <SubTabs tab="tables" label="มุมมองโต๊ะ" />;
   if (!tables) return <>{views}<Loading><Skeleton className="table-grid" count={6} height={210} /></Loading></>;
 
   const count = (state) => tables.filter((t) => statesOf(t).includes(state)).length;
@@ -71,7 +71,7 @@ export default function TablesPage() {
         ))}
       </div>
 
-      {tables.length === 0 && <div className="empty"><p className="muted">ยังไม่มีโต๊ะ</p><Link className="btn primary" to="/admin/tables/qr"><Icon name="plus" />เพิ่มโต๊ะ</Link></div>}
+      {tables.length === 0 && <div className="empty"><p className="muted">ยังไม่มีโต๊ะ</p>{me.can.includes('menu') && <Link className="btn primary" to="/admin/tables/qr"><Icon name="plus" />เพิ่มโต๊ะ</Link>}</div>}
       {tables.length > 0 && shown.length === 0 && <div className="empty"><p className="muted">ไม่มีโต๊ะที่ {STATES[filter]}</p></div>}
       <div className="table-grid">
         {shown.map((t) => {
@@ -103,7 +103,8 @@ export default function TablesPage() {
               })}
               <div className="table-actions">
                 <Button disabled={!t.order_count && !t.bill_requested_at} onClick={() => openBill(t)}>เช็คบิล</Button>
-                <Button kind="ghost" loading={busy === t.id} onClick={() => clearTable(t)}>เคลียร์โต๊ะ</Button>
+                {/* That would cancel what is not paid yet. */}
+                {(me.can.includes('void') || !t.order_count) && <Button kind="ghost" loading={busy === t.id} onClick={() => clearTable(t)}>เคลียร์โต๊ะ</Button>}
               </div>
             </article>
           );

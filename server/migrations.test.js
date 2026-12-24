@@ -120,6 +120,21 @@ test('the change waits for customers who are ordering, and is made completely or
   assert.equal(await made(), true);
 });
 
+test('a change that says which tables it touches leaves the others to the customers', async () => {
+  const db = await database();
+  await migrate(db.client);
+  await db.rows('DROP TABLE sessions, password_links, devices, sign_in_tries');
+  await db.rows('ALTER TABLE shops DROP COLUMN shared_pin_closed_at');
+  await db.rows(`DELETE FROM schema_migrations WHERE id = '009-accounts'`);
+  const locked = [];
+  await migrate(during(db, (text) => { if (text.startsWith('LOCK TABLE')) locked.push(text); }));
+  assert.deepEqual(locked, ['LOCK TABLE shops IN ACCESS EXCLUSIVE MODE']);
+  // What customers use and nobody announced: a lock on one of them could end in a deadlock.
+  const [m] = MIGRATIONS.filter(({ id }) => id === '009-accounts');
+  const touched = SHOP_TABLES.filter((t) => m.sql.some((text) => new RegExp(`(ALTER TABLE|ON|REFERENCES) ${t}\\b`).test(text)));
+  assert.deepEqual(touched, []);
+});
+
 test('every shop counts its orders and bills from 1, and a number is only used up by what was saved', async () => {
   const db = await shopInUse();
   await migrate(db.client);
@@ -159,6 +174,10 @@ test('only a new installation starts with the sample menu, not another shop or o
   await oldest.rows('DROP TABLE schema_migrations');
   await migrate(oldest.client);
   assert.deepEqual(await count(oldest), [{ categories: 1, items: 1, tables: 1 }]);
+
+  // The shared PIN goes on where people use it, and never starts in a new installation.
+  const sharedPin = async (db) => (await db.rows('SELECT shared_pin_closed_at IS NULL AS open FROM shops WHERE id = 1'))[0].open;
+  assert.deepEqual([await sharedPin(fresh), await sharedPin(emptied), await sharedPin(oldest)], [false, true, true]);
 });
 
 test('every table with data of a shop says whose it is', async () => {
@@ -168,9 +187,9 @@ test('every table with data of a shop says whose it is', async () => {
     SELECT t.table_name AS name, c.is_nullable FROM information_schema.tables t
     LEFT JOIN information_schema.columns c ON c.table_schema = t.table_schema AND c.table_name = t.table_name AND c.column_name = 'shop_id'
     WHERE t.table_schema = 'public' ORDER BY 1`);
-  assert.deepEqual(tables.filter((t) => t.is_nullable === 'NO').map((t) => t.name), [...SHOP_TABLES, 'shop_members'].sort());
+  assert.deepEqual(tables.filter((t) => t.is_nullable === 'NO').map((t) => t.name), [...SHOP_TABLES, 'devices', 'password_links', 'sessions', 'shop_members'].sort());
   // Not of one shop: the shops themselves, people (who can work in several) and what was done on the platform.
-  assert.deepEqual(tables.filter((t) => t.is_nullable !== 'NO').map((t) => t.name), ['audit_logs', 'schema_migrations', 'shops', 'users']);
+  assert.deepEqual(tables.filter((t) => t.is_nullable !== 'NO').map((t) => t.name), ['audit_logs', 'schema_migrations', 'shops', 'sign_in_tries', 'users']);
 });
 
 test('people can work in several shops, with one role in each', async () => {
@@ -202,7 +221,10 @@ test('a row can only belong to rows of its own shop, and deleting still leaves t
     'order_items FOREIGN KEY (shop_id, order_id) REFERENCES orders(shop_id, id) ON DELETE CASCADE',
     'orders FOREIGN KEY (shop_id, bill_id) REFERENCES bills(shop_id, id) ON DELETE SET NULL (bill_id)',
     'orders FOREIGN KEY (shop_id, table_id) REFERENCES tables(shop_id, id) ON DELETE CASCADE',
+    'password_links FOREIGN KEY (shop_id, user_id) REFERENCES shop_members(shop_id, user_id) ON DELETE CASCADE',
     'service_requests FOREIGN KEY (shop_id, table_id) REFERENCES tables(shop_id, id) ON DELETE CASCADE',
+    'sessions FOREIGN KEY (shop_id, device_id) REFERENCES devices(shop_id, id) ON DELETE CASCADE',
+    'sessions FOREIGN KEY (shop_id, user_id) REFERENCES shop_members(shop_id, user_id) ON DELETE CASCADE',
   ]);
 
   await db.rows('UPDATE order_items SET menu_item_id = 1');

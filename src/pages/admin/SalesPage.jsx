@@ -7,7 +7,7 @@ import Icon from '../../components/Icon.jsx';
 import Loading from '../../components/Loading.jsx';
 import Skeleton from '../../components/Skeleton.jsx';
 import SalesChart from './SalesChart.jsx';
-import SubTabs, { SALES_VIEWS } from './SubTabs.jsx';
+import SubTabs from './SubTabs.jsx';
 
 const GROUPS = [['day', 'รายวัน', 'วันที่'], ['month', 'รายเดือน', 'เดือน'], ['year', 'รายปี', 'ปี']];
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
@@ -64,7 +64,7 @@ export default function SalesPage() {
     }));
   }, [report]);
 
-  const views = <SubTabs views={SALES_VIEWS} label="มุมมองยอดขาย" />;
+  const views = <SubTabs tab="sales" label="มุมมองยอดขาย" />;
   if (!report) {
     return (
       <>

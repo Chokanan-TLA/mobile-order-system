@@ -7,7 +7,8 @@ import Receipt from '../../components/Receipt.jsx';
 
 const REASONS = ['คิดเงินผิด', 'ผิดโต๊ะ', 'ลูกค้าขอคืนเงิน', 'ทดสอบระบบ'];
 
-// A bill from the history: look at it, print it again, or cancel it.
+// A bill from the history: look at it, print it again, or cancel it
+// (without onVoided this person may not).
 export default function BillDetail({ bill, onClose, onVoided }) {
   const [voiding, setVoiding] = useState(false);
   return (
@@ -15,7 +16,7 @@ export default function BillDetail({ bill, onClose, onVoided }) {
       title={`บิล ${billNumber(bill)}`} onClose={onClose}
       footer={(
         <>
-          {!bill.voided_at && <Button kind="ghost" onClick={() => setVoiding(true)}>ยกเลิกบิล</Button>}
+          {!bill.voided_at && onVoided && <Button kind="ghost" onClick={() => setVoiding(true)}>ยกเลิกบิล</Button>}
           <Button kind="primary" icon="print" onClick={() => printLater('print-bill')}>พิมพ์ซ้ำ</Button>
         </>
       )}
@@ -36,7 +37,7 @@ function VoidDialog({ bill, onClose, onVoided }) {
     if (!reason.trim() || saving) return;
     setSaving(true);
     try {
-      onVoided(await api(`/admin/bills/${bill.id}/void`, { method: 'POST', body: { reason, cancel_orders: cancelOrders }, staff: true }));
+      onVoided(await api(`/admin/bills/${bill.id}/void`, { method: 'POST', body: { reason, cancel_orders: cancelOrders } }));
     } catch (err) {
       alertDialog(err.message);
       setSaving(false);
