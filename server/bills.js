@@ -6,7 +6,7 @@ const PAGE = 30;
 const IN_KITCHEN = `('new','preparing','ready')`;
 
 const BILL = `
-  SELECT b.id, b.table_name, b.order_count, b.total, b.items, b.opened_at, b.paid_at, b.payment_method,
+  SELECT b.id, b.bill_no, b.table_name, b.order_count, b.total, b.items, b.opened_at, b.paid_at, b.payment_method,
          b.cash_received, b.voided_at, b.void_reason,
          (SELECT COUNT(*)::int FROM orders o WHERE o.bill_id = b.id AND o.status IN ${IN_KITCHEN}) AS kitchen_count
   FROM bills b`;
@@ -28,7 +28,7 @@ export async function searchBills(db, { search = '', from = '', to = '', offset 
     const like = param(`%${text.replace(/[\\%_]/g, '\\$&')}%`);
     const matches = [`b.table_name ILIKE ${like}`, `EXISTS (SELECT 1 FROM jsonb_array_elements(b.items) it WHERE it->>'name' ILIKE ${like})`];
     const number = /^#?0*(\d{1,9})$/.exec(text);
-    if (number) matches.push(`b.id = ${param(Number(number[1]))}::int`);
+    if (number) matches.push(`b.bill_no = ${param(Number(number[1]))}::int`);
     where.push(`(${matches.join(' OR ')})`);
   }
   if (from) where.push(`b.paid_at >= ${param(from)}::timestamp AT TIME ZONE '${TZ}'`);

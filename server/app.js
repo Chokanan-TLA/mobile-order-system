@@ -1,6 +1,6 @@
 import express from 'express';
 import { query, tx } from './db.js';
-import { newToken } from './schema.js';
+import { newToken } from './token.js';
 import { priceLine, httpError, ORDER_STATUSES } from './pricing.js';
 import {
   checkout, clearTable, currentBill, kitchenOrders, newOrders, openCalls, orderById, salesReport, tableCalls, tablesOverview, visitOrders,
@@ -69,7 +69,7 @@ async function loadSettings() {
 const saveSetting = (key, value) =>
   query(
     `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
-     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+     ON CONFLICT (shop_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
     [key, JSON.stringify(value)],
   );
 
@@ -272,7 +272,7 @@ api.patch('/orders/:id/status', requireStaff, async (req, res) => {
   const { rows } = await query(
     `UPDATE orders SET status = $1, updated_at = now() WHERE id = $2 AND status <> 'cancelled' RETURNING id`, [status, id(req)]);
   const order = await orderById(db, id(req));
-  if (!rows.length) throw httpError(409, `ออเดอร์ #${order.id} ถูกยกเลิกไปแล้ว`);
+  if (!rows.length) throw httpError(409, `ออเดอร์ #${order.order_no} ถูกยกเลิกไปแล้ว`);
   res.json(order);
 });
 
