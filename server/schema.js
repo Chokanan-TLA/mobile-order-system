@@ -84,7 +84,7 @@ const BASE = [
 
 // ---------- several shops (005 and 006) ----------
 // Everything that was saved before there were shops belongs to this one.
-const FIRST_SHOP = 1;
+export const FIRST_SHOP = 1;
 
 // images too: a picture that no menu item uses any more is deleted, and a shop
 // must never delete one of another shop.
@@ -104,6 +104,29 @@ const countPerShop = (table, column, last) => [
     RETURN NEW;
   END $$`,
   `CREATE TRIGGER ${table}_no BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION next_${column}()`,
+];
+
+// A row can only point to a row of its own shop. The database checks that
+// without row security, so the shop has to be part of the reference.
+// whenDeleted: what happens to the row when the other one is deleted.
+const withinShop = (table, column, other, whenDeleted) => [
+  `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${table}_${column}_fkey`,
+  `ALTER TABLE ${table} ADD CONSTRAINT ${table}_${column}_fkey FOREIGN KEY (shop_id, ${column}) REFERENCES ${other}(shop_id, id) ON DELETE ${whenDeleted}`,
+];
+
+// inShop() in db.js works with this role instead of the owner of the tables:
+// owners, and on Neon every role that Neon makes, may skip row security.
+export const SHOP_ROLE = 'mobile_order_shop';
+const CURRENT_SHOP = `NULLIF(current_setting('app.shop_id', true), '')::int`;
+
+const rowSecurity = (table) => [
+  `GRANT SELECT, INSERT, UPDATE, DELETE ON ${table} TO ${SHOP_ROLE}`,
+  `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,
+  // Without a shop it sees nothing.
+  `CREATE POLICY own_shop ON ${table} TO ${SHOP_ROLE} USING (shop_id = ${CURRENT_SHOP}) WITH CHECK (shop_id = ${CURRENT_SHOP})`,
+  // For query() in db.js, the migrations, and the version before.
+  `CREATE POLICY every_shop ON ${table} TO CURRENT_USER USING (true) WITH CHECK (true)`,
 ];
 
 // Changes to the database, each applied once and in order, on the first request
@@ -171,7 +194,7 @@ export const MIGRATIONS = [
       ...SHOP_TABLES.map((table) => `ALTER TABLE ${table} ADD COLUMN shop_id INTEGER DEFAULT ${FIRST_SHOP} REFERENCES shops(id)`),
       ...countPerShop('orders', 'order_no', 'last_order_no'),
       ...countPerShop('bills', 'bill_no', 'last_bill_no'),
-      // Will be the primary key once no version saves settings by key alone.
+      // The primary key since 007.
       'CREATE UNIQUE INDEX settings_shop_key_idx ON settings(shop_id, key)',
 
       // People and what they may do, for signing in with an account of one's
@@ -212,6 +235,41 @@ export const MIGRATIONS = [
       ...SHOP_TABLES.map((table) => `ALTER TABLE ${table} ALTER COLUMN shop_id SET NOT NULL`),
       'ALTER TABLE orders ALTER COLUMN order_no SET NOT NULL',
       'ALTER TABLE bills ALTER COLUMN bill_no SET NOT NULL',
+    ],
+  },
+  {
+    id: '007-within-shop',
+    sql: [
+      'ALTER TABLE settings DROP CONSTRAINT settings_pkey',
+      'ALTER TABLE settings ADD CONSTRAINT settings_pkey PRIMARY KEY USING INDEX settings_shop_key_idx',
+      ...['categories', 'menu_items', 'tables', 'orders', 'bills'].map((table) => `CREATE UNIQUE INDEX ${table}_shop_idx ON ${table}(shop_id, id)`),
+      ...withinShop('menu_items', 'category_id', 'categories', 'SET NULL (category_id)'),
+      ...withinShop('orders', 'table_id', 'tables', 'CASCADE'),
+      ...withinShop('orders', 'bill_id', 'bills', 'SET NULL (bill_id)'),
+      ...withinShop('order_items', 'order_id', 'orders', 'CASCADE'),
+      ...withinShop('order_items', 'menu_item_id', 'menu_items', 'SET NULL (menu_item_id)'),
+      ...withinShop('service_requests', 'table_id', 'tables', 'CASCADE'),
+      ...withinShop('bills', 'table_id', 'tables', 'SET NULL (table_id)'),
+      // For what the pages ask for all the time.
+      'CREATE INDEX orders_shop_status_idx ON orders(shop_id, status)',
+      'CREATE INDEX service_requests_shop_status_idx ON service_requests(shop_id, status)',
+      'CREATE INDEX bills_shop_paid_idx ON bills(shop_id, paid_at)',
+    ],
+  },
+  {
+    // The second lock on the door, for a query that forgets to name its shop.
+    id: '008-row-security',
+    sql: [
+      // Roles belong to the whole server: another database may have made it.
+      `DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${SHOP_ROLE}') THEN CREATE ROLE ${SHOP_ROLE} NOLOGIN; END IF;
+      END $$`,
+      `GRANT ${SHOP_ROLE} TO CURRENT_USER`,
+      `GRANT USAGE ON SCHEMA public TO ${SHOP_ROLE}`,
+      ...SHOP_TABLES.flatMap(rowSecurity),
+      ...['categories', 'menu_items', 'tables', 'orders', 'order_items', 'service_requests', 'bills'].map((table) => `GRANT USAGE ON SEQUENCE ${table}_id_seq TO ${SHOP_ROLE}`),
+      // The role has no rights on the shops themselves, only these two count there.
+      ...['next_order_no', 'next_bill_no'].map((name) => `ALTER FUNCTION ${name}() SECURITY DEFINER SET search_path = public, pg_temp`),
     ],
   },
 ];

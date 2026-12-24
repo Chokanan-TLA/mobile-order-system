@@ -1,6 +1,6 @@
 import { api, expect, newTable, openAdmin, pageOverflow, picture, test } from './helpers.js';
 
-const itemOf = async (request, name) => (await api(request, 'GET', '/menu')).items.find((i) => i.name === name);
+const itemOf = async (request, name) => (await api(request, 'GET', '/admin/menu')).items.find((i) => i.name === name);
 
 async function openEditor(page, name) {
   await openAdmin(page);

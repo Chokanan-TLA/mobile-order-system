@@ -24,7 +24,7 @@ export default function Order() {
   const [picking, setPicking] = useState(null); // the menu item whose options are open
   const [sending, setSending] = useState(false);
   const [billSent, setBillSent] = useState(false); // the "bill requested" message
-  const menu = useLiveData('/menu', 30_000); // dishes sell out while a customer is choosing
+  const menu = useLiveData(`/tables/${token}/menu`, 30_000); // dishes sell out while a customer is choosing
   const live = useLiveData(`/tables/${token}/live${open === 'bill' ? '?bill=1' : ''}`, 4000);
   const cart = useCart(token, menu.data?.items);
 
