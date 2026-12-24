@@ -82,6 +82,44 @@ test('the version before keeps working on the new tables, so it is possible to g
   assert.deepEqual(await db.rows('SELECT shop_id, key, value FROM settings'), [{ shop_id: 1, key: 'shop', value: { name: 'ครัวใหม่' } }]);
 });
 
+// The database during a change: `before` runs before each of its statements.
+const during = (db, before) => ({
+  ...db.client,
+  tx: (fn) => db.client.tx((run) => fn({ query: async (text, params) => { await before(text, run); return run.query(text, params); } })),
+});
+
+test('customers who order and pay while the tables are being changed do not mix up the numbers', async () => {
+  const db = await shopInUse();
+  let last;
+  await migrate(during(db, async (text, run) => {
+    // The last moment for the version before: right before its tables are locked.
+    if (last || !/^(LOCK|ALTER) TABLE .*\borders\b/.test(text)) return;
+    const same = { rows: async (...query) => (await run.query(...query)).rows };
+    last = { order: await orderAsBefore(same), bill: await billAsBefore(same) };
+  }));
+  assert.deepEqual(last, { order: 75, bill: 9 });
+  assert.deepEqual(await numbers(db, 'orders', 'order_no'), { 41: 41, 74: 74, 75: 75 });
+
+  // Otherwise nobody could order any more: the next number would be taken.
+  const [order, bill] = [await orderAsBefore(db), await billAsBefore(db)];
+  assert.equal((await numbers(db, 'orders', 'order_no'))[order], 76);
+  assert.equal((await numbers(db, 'bills', 'bill_no'))[bill], 10);
+});
+
+test('the change waits for customers who are ordering, and is made completely or not at all', async () => {
+  const db = await shopInUse();
+  const refuse = (code) => { throw Object.assign(new Error('LOCK TABLE refused'), { code }); };
+  const made = async () => (await db.rows(`SELECT to_regclass('shops') IS NOT NULL AS made`))[0].made;
+
+  await assert.rejects(migrate(during(db, (text) => { if (text.includes('audit_logs')) refuse('57014'); })), /refused/);
+  assert.equal(await made(), false);
+
+  let tries = 0;
+  await migrate(during(db, (text) => { if (text.startsWith('LOCK TABLE') && ++tries < 3) refuse('55P03'); }));
+  assert.equal(tries, 3);
+  assert.equal(await made(), true);
+});
+
 test('every shop counts its orders and bills from 1, and a number is only used up by what was saved', async () => {
   const db = await shopInUse();
   await migrate(db.client);

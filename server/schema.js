@@ -97,6 +97,7 @@ const SHOP_TABLES = ['categories', 'menu_items', 'tables', 'orders', 'order_item
 const countPerShop = (table, column, last) => [
   `ALTER TABLE ${table} ADD COLUMN ${column} INTEGER`,
   `UPDATE ${table} SET ${column} = id`,
+  `UPDATE shops SET ${last} = (SELECT COALESCE(MAX(${column}), 0) FROM ${table})`,
   `CREATE UNIQUE INDEX ${table}_no_idx ON ${table}(shop_id, ${column})`,
   `CREATE FUNCTION next_${column}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
     UPDATE shops SET ${last} = ${last} + 1 WHERE id = NEW.shop_id RETURNING ${last} INTO NEW.${column};
@@ -163,8 +164,7 @@ export const MIGRATIONS = [
         last_bill_no INTEGER NOT NULL DEFAULT 0,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
       )`,
-      `INSERT INTO shops (slug, last_order_no, last_bill_no)
-       SELECT 'main', (SELECT COALESCE(MAX(id), 0) FROM orders), (SELECT COALESCE(MAX(id), 0) FROM bills)`,
+      `INSERT INTO shops (slug) VALUES ('main')`,
       // The default fills the rows that are there, and those that the version
       // before adds. It has to go before a second shop opens: a row that was
       // saved without its shop would end up in the first one.
@@ -221,6 +221,26 @@ const isEmpty = async (db) =>
 
 const appliedMigrations = async (db) => new Set((await db.query('SELECT id FROM schema_migrations')).rows.map((r) => r.id));
 
+// Takes all tables before the first one is changed. Customers may be ordering at
+// this moment: an order that is being saved holds some tables and waits for the
+// next, which this may hold already. Then the order goes first: this lets go of
+// every table and tries again.
+async function lockTables(db) {
+  const { rows: [{ tables }] } = await db.query(
+    `SELECT string_agg(quote_ident(tablename), ', ') AS tables FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user`);
+  await db.query(`SET LOCAL lock_timeout = '100ms'`);
+  for (let tries = 1; ; tries++) {
+    await db.query('SAVEPOINT nothing_locked');
+    try {
+      return await db.query(`LOCK TABLE ${tables} IN ACCESS EXCLUSIVE MODE`);
+    } catch (err) {
+      const waitedTooLong = err.code === '55P03';
+      if (!waitedTooLong || tries === 50) throw err;
+      await db.query('ROLLBACK TO SAVEPOINT nothing_locked');
+    }
+  }
+}
+
 export async function migrate(client) {
   // Usually everything is applied already and this one query is all it takes.
   const applied = await appliedMigrations(client).catch(() => new Set());
@@ -231,7 +251,10 @@ export async function migrate(client) {
     await db.query('SELECT pg_advisory_xact_lock(727274)');
     await db.query('CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
     const done = await appliedMigrations(db);
-    for (const m of MIGRATIONS.filter((x) => !done.has(x.id))) {
+    const pending = MIGRATIONS.filter((m) => !done.has(m.id));
+    if (!pending.length) return;
+    await lockTables(db);
+    for (const m of pending) {
       for (const stmt of m.sql) await db.query(stmt);
       await db.query('INSERT INTO schema_migrations (id) VALUES ($1)', [m.id]);
       console.log(`Database migration applied: ${m.id}`);
