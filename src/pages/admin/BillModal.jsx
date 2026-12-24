@@ -22,7 +22,7 @@ export default function BillModal({ table, onClose, onPaid }) {
   const [printedAt, setPrintedAt] = useState(() => new Date().toISOString());
 
   const load = () =>
-    api(`/admin/tables/${table.id}/bill`, { staff: true })
+    api(`/admin/tables/${table.id}/bill`)
       .then(setBill)
       .catch((e) => { alertDialog(e.message); onClose(); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -37,7 +37,7 @@ export default function BillModal({ table, onClose, onPaid }) {
     setSaving(true);
     try {
       const saved = await api(`/admin/tables/${table.id}/checkout`, {
-        method: 'POST', body: { method: how, total: bill.total, cash_received: cashReceived }, staff: true,
+        method: 'POST', body: { method: how, total: bill.total, cash_received: cashReceived },
       });
       if (saved.id) {
         setPaid(saved);

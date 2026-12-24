@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { base, get, newTable, order, patch, post, put, setStatus } from './testing.js';
+import { base, get, newTable, order, patch, post, put, setStatus, staffHeaders } from './testing.js';
 
 const ask = (table, type) => post(`/tables/${table.token}/requests`, { type });
 // Asks the way a browser does that still has an answer, the one with this etag.
-const again = (path, etag) => fetch(base() + path, { headers: { 'x-admin-pin': 'test-pin', 'if-none-match': etag ?? '' }, cache: 'no-cache' });
+const again = (path, etag) => fetch(base() + path, { headers: { ...staffHeaders(), 'if-none-match': etag ?? '' }, cache: 'no-cache' });
 
 test('one request has all that customers see change: their orders, their calls and, when they open it, the bill', async () => {
   const table = await newTable('โต๊ะลูกค้า');

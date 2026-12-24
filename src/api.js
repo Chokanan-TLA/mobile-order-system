@@ -1,12 +1,6 @@
-const PIN_KEY = 'staff-pin';
-
-export const getPin = () => localStorage.getItem(PIN_KEY) || '';
-export const setPin = (pin) => (pin ? localStorage.setItem(PIN_KEY, pin) : localStorage.removeItem(PIN_KEY));
-
-async function send(path, { method = 'GET', body, staff = false } = {}) {
+async function send(path, { method = 'GET', body } = {}) {
   const headers = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
-  if (staff) headers['x-admin-pin'] = getPin();
   let res;
   try {
     res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });

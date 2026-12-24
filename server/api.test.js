@@ -2,20 +2,21 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.PGLITE_DIR = 'memory';
-process.env.ADMIN_PIN = 'test-pin';
 const { default: app } = await import('./app.js');
+const { person } = await import('./testAccounts.js');
 const { promptpayPayload } = await import('../shared/promptpay.js');
 
 let server;
 let base;
+let staff; // the headers of an owner who is signed in
 before(async () => {
+  staff = (await person()).headers;
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://localhost:${server.address().port}/api`;
 });
 after(() => server.close());
 
-const staff = { 'content-type': 'application/json', 'x-admin-pin': 'test-pin' };
 const json = { 'content-type': 'application/json' };
 
 test('customer can order and kitchen sees it, prices computed on server', async () => {
@@ -86,9 +87,9 @@ test('table can call a waiter / ask for the bill, staff can acknowledge', async 
   assert.deepEqual(forCustomer.map((r) => [r.type, r.status]), [['bill', 'done']]);
 });
 
-test('staff endpoints need the PIN', async () => {
+test('staff endpoints need somebody who is signed in', async () => {
   assert.equal((await fetch(`${base}/kitchen/orders`)).status, 401);
-  assert.equal((await fetch(`${base}/admin/tables`, { headers: { 'x-admin-pin': 'nope' } })).status, 401);
+  assert.equal((await fetch(`${base}/admin/tables`, { headers: { cookie: 'mo_session=nope' } })).status, 401);
 });
 
 test('unavailable item cannot be ordered', async () => {

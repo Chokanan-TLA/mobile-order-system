@@ -8,7 +8,7 @@ import Skeleton from '../../components/Skeleton.jsx';
 import { toast } from '../../components/Toast.jsx';
 import { useFormErrors } from '../../useFormErrors.jsx';
 import { useAdmin } from '../Admin.jsx';
-import SubTabs, { TABLE_VIEWS } from './SubTabs.jsx';
+import SubTabs from './SubTabs.jsx';
 
 export default function QrPage() {
   const { tables, reload } = useAdmin();
@@ -16,13 +16,13 @@ export default function QrPage() {
   const [adding, setAdding] = useState(false);
   const [printing, setPrinting] = useState(null); // the only table to print, or null for all
   const errors = useFormErrors(name.trim() ? {} : { name: 'ใส่ชื่อโต๊ะ' });
-  const views = <SubTabs views={TABLE_VIEWS} label="มุมมองโต๊ะ" />;
+  const views = <SubTabs tab="tables" label="มุมมองโต๊ะ" />;
   if (!tables) return <>{views}<Loading><Skeleton className="qr-grid" count={4} height={460} /></Loading></>;
 
   // Returns whether it was saved.
   const send = async (path, method, body, done) => {
     try {
-      await api(`/admin/tables${path}`, { method, body, staff: true });
+      await api(`/admin/tables${path}`, { method, body });
       toast(done);
       return true;
     } catch (e) {

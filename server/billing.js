@@ -196,8 +196,9 @@ export async function checkout(db, tableId, { method, seenTotal, received }) {
 
 // The customers left without paying (or the orders were a mistake): cancel what
 // is unpaid, so it leaves the kitchen and is never counted, and free the table.
-export async function clearTable(db, tableId, { seenTotal }) {
+export async function clearTable(db, tableId, { seenTotal, mayCancel }) {
   const bill = await takeBill(db, tableId, seenTotal);
+  if (bill.order_count && !mayCancel) throw httpError(403, 'โต๊ะนี้มีออเดอร์ค้างจ่าย ให้เจ้าของร้านหรือผู้จัดการเป็นคนเคลียร์');
   await db.query(
     `UPDATE orders SET status = 'cancelled', updated_at = now() WHERE shop_id = $1 AND id = ANY($2::int[])`, [db.shopId, bill.order_ids]);
   const table = await startNewVisit(db, bill.table_id);

@@ -8,8 +8,9 @@ import Icon from '../../components/Icon.jsx';
 import Loading from '../../components/Loading.jsx';
 import Skeleton from '../../components/Skeleton.jsx';
 import { toast } from '../../components/Toast.jsx';
+import { useAdmin } from '../Admin.jsx';
 import BillDetail from './BillDetail.jsx';
-import SubTabs, { SALES_VIEWS } from './SubTabs.jsx';
+import SubTabs from './SubTabs.jsx';
 
 const PERIODS = [
   ['ทั้งหมด', () => ({ from: '', to: '' })],
@@ -19,6 +20,7 @@ const PERIODS = [
 ];
 
 export default function BillsPage() {
+  const { me } = useAdmin();
   const [search, setSearch] = useState('');
   const [period, setPeriod] = useState({ from: '', to: '' });
   const [opened, setOpened] = useState(null);
@@ -32,7 +34,7 @@ export default function BillsPage() {
   const loadMore = async () => {
     setLoadingMore(true);
     try {
-      const next = await api(`/admin/bills?${query}&offset=${data.bills.length}`, { staff: true });
+      const next = await api(`/admin/bills?${query}&offset=${data.bills.length}`);
       // Leave out bills that moved to this page because new ones came in before
       // them, and forget the answer when the search changed in the meantime.
       if (shownQuery.current === query) {
@@ -57,7 +59,7 @@ export default function BillsPage() {
   return (
     <>
       <h2 className="sr-only">ประวัติบิล</h2>
-      <SubTabs views={SALES_VIEWS} label="มุมมองยอดขาย" />
+      <SubTabs tab="sales" label="มุมมองยอดขาย" />
       <div className="toolbar">
         <label className="search">
           <Icon name="search" size={18} />
@@ -79,7 +81,8 @@ export default function BillsPage() {
       {data && !error && (
         <div className={loading ? 'refreshing' : ''}>
           <p className="bill-summary muted" role="status">
-            {(data.summary.count - data.summary.voided).toLocaleString('th-TH')} บิล รวม <strong>{baht(data.summary.total)}</strong>
+            {/* The total is only there for people who may see the sales. */}
+            {(data.summary.count - (data.summary.voided ?? 0)).toLocaleString('th-TH')} บิล{data.summary.total !== undefined && <> รวม <strong>{baht(data.summary.total)}</strong></>}
             {data.summary.voided > 0 && ` · ยกเลิกแล้ว ${data.summary.voided} บิล ไม่รวมในยอดนี้`}
           </p>
           {data.bills.length === 0 && (
@@ -103,7 +106,7 @@ export default function BillsPage() {
           )}
         </div>
       )}
-      {opened && <BillDetail bill={{ ...opened, shop_name: data?.shop_name }} onClose={() => setOpened(null)} onVoided={onVoided} />}
+      {opened && <BillDetail bill={{ ...opened, shop_name: data?.shop_name }} onClose={() => setOpened(null)} onVoided={me.can.includes('void') ? onVoided : null} />}
     </>
   );
 }

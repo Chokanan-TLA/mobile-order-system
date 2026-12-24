@@ -272,6 +272,51 @@ export const MIGRATIONS = [
       ...['next_order_no', 'next_bill_no'].map((name) => `ALTER FUNCTION ${name}() SECURITY DEFINER SET search_path = public, pg_temp`),
     ],
   },
+  {
+    // Signing in with an account of one's own (accounts.js). The shop role gets no
+    // rights on any of these: only the hashes of secrets are kept, but still.
+    id: '009-accounts',
+    sql: [
+      // The PIN that everybody shared works until the owner closes it.
+      'ALTER TABLE shops ADD COLUMN shared_pin_closed_at TIMESTAMPTZ',
+      // Computers and tablets of a shop, where people sign in with their PIN.
+      `CREATE TABLE devices (
+        id SERIAL PRIMARY KEY,
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_by INTEGER REFERENCES users(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_used_at TIMESTAMPTZ,
+        UNIQUE (shop_id, id)
+      )`,
+      // id = hash of the secret in the cookie. user_id NULL = the shared PIN.
+      // Whoever leaves the shop is signed out with it, and a device as well.
+      `CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        user_id INTEGER,
+        device_id INTEGER,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        expires_at TIMESTAMPTZ NOT NULL,
+        FOREIGN KEY (shop_id, user_id) REFERENCES shop_members(shop_id, user_id) ON DELETE CASCADE,
+        FOREIGN KEY (shop_id, device_id) REFERENCES devices(shop_id, id) ON DELETE CASCADE
+      )`,
+      'CREATE INDEX sessions_member_idx ON sessions(shop_id, user_id)',
+      // Works once, for choosing a password. id = hash of the secret in the link.
+      `CREATE TABLE password_links (
+        id TEXT PRIMARY KEY,
+        shop_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        FOREIGN KEY (shop_id, user_id) REFERENCES shop_members(shop_id, user_id) ON DELETE CASCADE
+      )`,
+      // Wrong passwords and PINs (tries.js). name = hash of what was tried.
+      'CREATE TABLE sign_in_tries (name TEXT PRIMARY KEY, tries INTEGER NOT NULL, until TIMESTAMPTZ NOT NULL)',
+      // For the limit on orders per table.
+      'CREATE INDEX orders_table_time_idx ON orders(table_id, created_at)',
+    ],
+  },
 ];
 
 const isEmpty = async (db) =>
@@ -318,7 +363,11 @@ export async function migrate(client) {
       console.log(`Database migration applied: ${m.id}`);
     }
     // Only a new installation, never a shop that has emptied its menu.
-    if (!done.size && await isEmpty(db)) await addSampleMenu(db, FIRST_SHOP);
+    if (!done.size && await isEmpty(db)) {
+      await addSampleMenu(db, FIRST_SHOP);
+      // Nobody uses the shared PIN there yet, so it starts without one.
+      await db.query('UPDATE shops SET shared_pin_closed_at = now()');
+    }
   });
 }
 

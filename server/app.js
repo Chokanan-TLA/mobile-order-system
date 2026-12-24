@@ -1,4 +1,5 @@
 import express from 'express';
+import * as accounts from './accounts.js';
 import { inShop, query } from './db.js';
 import { newToken } from './token.js';
 import { priceLine, httpError, ORDER_STATUSES } from './pricing.js';
@@ -10,7 +11,7 @@ import { billById, searchBills, voidBill } from './bills.js';
 import { deleteUnusedImages, imageById, saveImage } from './images.js';
 import { FIRST_SHOP } from './schema.js';
 import { billWithPayment, loadSettings, saveSettings, settingPicture } from './settings.js';
-import { requireStaff } from './staff.js';
+import { allow } from './staff.js';
 import { isWhole, itemErrors } from '../shared/menuItem.js';
 import { parseMoney, sumMoney } from '../shared/money.js';
 
@@ -29,7 +30,12 @@ const api = express.Router();
 // shop of the QR code they scanned, staff in the one they signed in to.
 const send = async (res, shopId, answer) => res.json(await inShop(shopId, answer));
 
-const forStaff = (answer) => (req, res) => send(res, req.shopId, (db) => answer(db, req, res));
+// For staff with this right only (see staff.js), so that no address can go
+// without one.
+const forStaff = (permission, answer) => [
+  allow(permission), (req, res) => send(res, req.staff.shopId, (db) => answer(db, req, res)),
+];
+const can = (req, permission) => req.staff.can.includes(permission);
 
 async function tableByToken(token) {
   const { rows: [t] } = await query('SELECT * FROM tables WHERE token = $1', [String(token ?? '')]);
@@ -130,6 +136,18 @@ api.get('/tables/:token', forTable((_db, t) => ({ id: t.id, name: t.name })));
 api.get('/tables/:token/orders', forTable((db, t) => visitOrders(db, t.id)));
 api.get('/tables/:token/bill', forTable(customerBill));
 
+// A table orders again and again, but not this fast: that is somebody playing
+// with the page, and the kitchen would drown in it. One order of a table at a
+// time, so that many at the same moment are counted as well.
+const ORDERING = 727276; // any number no other lock uses
+const MAX_ORDERS = 15;
+async function checkPace(db, tableId) {
+  await db.query('SELECT pg_advisory_xact_lock($1::int, $2::int)', [ORDERING, tableId]);
+  const { rows: [{ count }] } = await db.query(
+    `SELECT COUNT(*)::int AS count FROM orders WHERE shop_id = $1 AND table_id = $2 AND created_at > clock_timestamp() - INTERVAL '5 minutes'`, [db.shopId, tableId]);
+  if (count >= MAX_ORDERS) throw httpError(429, 'โต๊ะนี้สั่งถี่มากในช่วง 5 นาทีที่ผ่านมา กรุณารอสักครู่ หรือเรียกพนักงานให้ช่วยสั่ง');
+}
+
 api.post('/orders', async (req, res) => {
   const { tableToken, items, note } = req.body ?? {};
   if (!Array.isArray(items) || items.length === 0) throw httpError(400, 'ตะกร้าว่าง');
@@ -141,6 +159,7 @@ api.post('/orders', async (req, res) => {
     // now, so the order lands on the right bill.
     const { rows: [t] } = await db.query('SELECT id FROM tables WHERE shop_id = $1 AND token = $2 AND active FOR SHARE', [shopId, token]);
     if (!t) throw httpError(404, 'ไม่พบโต๊ะนี้ หรือโต๊ะปิดใช้งาน');
+    await checkPace(db, t.id);
     const ids = [...new Set(items.map((l) => Number(l.menuItemId)))];
     const { rows: menu } = await db.query('SELECT * FROM menu_items WHERE shop_id = $1 AND id = ANY($2::int[])', [shopId, ids]);
     const byId = new Map(menu.map((m) => [m.id, m]));
@@ -190,10 +209,28 @@ api.post('/tables/:token/requests', forTable(async (db, t, req, res) => {
   return rows[0];
 }));
 
-// ---------- staff: kitchen ----------
-api.get('/staff/requests', requireStaff, forStaff(openCalls));
+// ---------- signing in ----------
+// Answers about people and sessions are never kept by a browser.
+const account = (work) => async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await work(req, res) ?? { ok: true });
+};
 
-api.patch('/staff/requests/:id', requireStaff, forStaff(async (db, req) => {
+api.get('/staff/session', account(accounts.sessionInfo));
+api.post('/staff/sign-in', account(accounts.signInWithPassword));
+api.post('/staff/pin', account(accounts.signInWithPin));
+api.post('/staff/shared-pin', account(accounts.signInWithSharedPin));
+api.post('/staff/sign-out', account(accounts.signOut));
+api.post('/staff/setup', account(accounts.setUpOwner));
+api.post('/staff/link', account(accounts.linkInfo));
+api.post('/staff/link/password', account(accounts.usePasswordLink));
+// For pages that were opened before there were accounts.
+api.post('/staff/login', allow('kitchen'), (_req, res) => res.json({ ok: true }));
+
+// ---------- staff: kitchen ----------
+api.get('/staff/requests', forStaff('kitchen', openCalls));
+
+api.patch('/staff/requests/:id', forStaff('kitchen', async (db, req) => {
   const { rows } = await db.query(
     `UPDATE service_requests SET status = 'done', handled_at = now() WHERE shop_id = $1 AND id = $2 RETURNING id, type, status`,
     [db.shopId, id(req)],
@@ -203,48 +240,50 @@ api.patch('/staff/requests/:id', requireStaff, forStaff(async (db, req) => {
 }));
 
 // The back office has seen these new orders; the kitchen shows that too.
-api.post('/staff/orders/ack', requireStaff, forStaff(async (db, req) => {
+api.post('/staff/orders/ack', forStaff('kitchen', async (db, req) => {
   const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger))];
   const { rows } = await db.query('UPDATE orders SET acked_at = COALESCE(acked_at, now()) WHERE shop_id = $1 AND id = ANY($2::int[]) RETURNING id', [db.shopId, ids]);
   if (rows.length < ids.length) throw httpError(404, 'ไม่พบออเดอร์');
   return { ok: true };
 }));
 
-api.post('/staff/login', requireStaff, (_req, res) => res.json({ ok: true }));
-
-api.get('/kitchen/orders', requireStaff, forStaff(kitchenOrders));
+api.get('/kitchen/orders', forStaff('kitchen', kitchenOrders));
 
 // Everything the kitchen screen shows, in one request.
-api.get('/kitchen/live', requireStaff, live, forStaff(async (db) => ({
+api.get('/kitchen/live', live, forStaff('kitchen', async (db) => ({
   orders: await kitchenOrders(db), requests: await openCalls(db),
 })));
 
-api.patch('/orders/:id/status', requireStaff, forStaff(async (db, req) => {
+api.patch('/orders/:id/status', forStaff('kitchen', async (db, req) => {
   const status = String(req.body?.status ?? '');
   if (!ORDER_STATUSES.includes(status)) throw httpError(400, 'สถานะไม่ถูกต้อง');
   // A cancelled order stays cancelled: a kitchen screen that has not refreshed
   // yet must not bring back an order whose table was cleared.
+  // Who may not cancel bills may only cancel what nobody has started on or paid
+  // for, and cannot make an order look new again to get around that.
+  const onlyNew = ['cancelled', 'new'].includes(status) && !can(req, 'void');
   const { rows } = await db.query(
-    `UPDATE orders SET status = $3, updated_at = now() WHERE shop_id = $1 AND id = $2 AND status <> 'cancelled' RETURNING id`,
+    `UPDATE orders SET status = $3, updated_at = now() WHERE shop_id = $1 AND id = $2 AND status <> 'cancelled'
+     ${onlyNew ? `AND status = 'new' AND bill_id IS NULL` : ''} RETURNING id`,
     [db.shopId, id(req), status]);
   const order = await orderById(db, id(req));
+  if (!rows.length && order.status !== 'cancelled') throw httpError(403, 'ออเดอร์นี้เริ่มทำหรือจ่ายเงินแล้ว ให้เจ้าของร้านหรือผู้จัดการเป็นคนยกเลิก');
   if (!rows.length) throw httpError(409, `ออเดอร์ #${order.order_no} ถูกยกเลิกไปแล้ว`);
   return order;
 }));
 
 // ---------- staff: admin ----------
 const admin = express.Router();
-admin.use(requireStaff);
 
 // The state of the tables and what still needs somebody's attention. Every page
 // of the back office asks for this every few seconds.
-admin.get('/live', live, forStaff(async (db) => ({
+admin.get('/live', live, forStaff('bills', async (db) => ({
   tables: await tablesOverview(db), requests: await openCalls(db), orders: await newOrders(db),
 })));
 
-admin.get('/menu', forStaff(menuOf));
+admin.get('/menu', forStaff('available', menuOf));
 
-admin.get('/categories', forStaff(async (db) =>
+admin.get('/categories', forStaff('available', async (db) =>
   (await db.query('SELECT * FROM categories WHERE shop_id = $1 ORDER BY sort_order, id', [db.shopId])).rows));
 
 async function categoryById(db, categoryId) {
@@ -267,7 +306,7 @@ async function newCategoryName(db, body, current) {
   if (rows[0]) throw httpError(409, `มีหมวดหมู่ "${rows[0].name}" อยู่แล้ว`);
   return name;
 }
-admin.post('/categories', forStaff(async (db, req, res) => {
+admin.post('/categories', forStaff('menu', async (db, req, res) => {
   const name = await newCategoryName(db, req.body);
   const { rows } = await db.query(
     `INSERT INTO categories (shop_id, name, sort_order)
@@ -277,7 +316,7 @@ admin.post('/categories', forStaff(async (db, req, res) => {
   res.status(201);
   return rows[0];
 }));
-admin.put('/categories/:id', forStaff(async (db, req) => {
+admin.put('/categories/:id', forStaff('menu', async (db, req) => {
   const current = await categoryById(db, id(req));
   const name = await newCategoryName(db, req.body, current);
   const { rows } = await db.query(
@@ -285,7 +324,7 @@ admin.put('/categories/:id', forStaff(async (db, req) => {
     [db.shopId, current.id, name, sortOrder(req.body)]);
   return rows[0];
 }));
-admin.delete('/categories/:id', forStaff(async (db, req) => {
+admin.delete('/categories/:id', forStaff('menu', async (db, req) => {
   await categoryById(db, id(req));
   await db.query('DELETE FROM categories WHERE shop_id = $1 AND id = $2', [db.shopId, id(req)]);
   return { ok: true };
@@ -336,7 +375,7 @@ async function saveItem(db, body, sql, ...more) {
   return rows[0];
 }
 
-admin.post('/items', forStaff(async (db, req, res) => {
+admin.post('/items', forStaff('menu', async (db, req, res) => {
   const item = await saveItem(
     db, req.body,
     `INSERT INTO menu_items (shop_id, category_id, name, description, price, image_url, available, options, sort_order)
@@ -346,7 +385,7 @@ admin.post('/items', forStaff(async (db, req, res) => {
   res.status(201);
   return item;
 }));
-admin.put('/items/:id', forStaff((db, req) => saveItem(
+admin.put('/items/:id', forStaff('menu', (db, req) => saveItem(
   db, req.body,
   `UPDATE menu_items SET category_id=$2, name=$3, description=$4, price=$5, image_url=$6, available=$7, options=$8,
      sort_order=COALESCE($9, sort_order)
@@ -354,7 +393,7 @@ admin.put('/items/:id', forStaff((db, req) => saveItem(
   id(req),
 )));
 // The items of one category in their new order, after dragging one.
-admin.put('/menu-order', forStaff(async (db, req) => {
+admin.put('/menu-order', forStaff('menu', async (db, req) => {
   const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(Number))] : [];
   if (!ids.length || !ids.every(Number.isInteger)) throw httpError(400, 'ลำดับเมนูไม่ถูกต้อง');
   const { rows } = await db.query(
@@ -365,41 +404,41 @@ admin.put('/menu-order', forStaff(async (db, req) => {
   if (rows.length < ids.length) throw httpError(404, 'ไม่พบเมนูบางรายการ อาจถูกลบไปแล้ว');
   return { ok: true };
 }));
-admin.patch('/items/:id/available', forStaff(async (db, req) => {
+admin.patch('/items/:id/available', forStaff('available', async (db, req) => {
   const { rows } = await db.query('UPDATE menu_items SET available = $3 WHERE shop_id = $1 AND id = $2 RETURNING *', [db.shopId, id(req), !!req.body?.available]);
   if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
   return rows[0];
 }));
-admin.delete('/items/:id', forStaff(async (db, req) => {
+admin.delete('/items/:id', forStaff('menu', async (db, req) => {
   const { rows } = await db.query('DELETE FROM menu_items WHERE shop_id = $1 AND id = $2 RETURNING id', [db.shopId, id(req)]);
   if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
   await deleteUnusedImages(db);
   return { ok: true };
 }));
 
-admin.get('/tables', forStaff(tablesOverview));
+admin.get('/tables', forStaff('bills', tablesOverview));
 
 function tableName(body) {
   const name = trimmed(body?.name);
   if (!name) throw httpError(400, 'กรุณาใส่ชื่อโต๊ะ');
   return name;
 }
-admin.post('/tables', forStaff(async (db, req, res) => {
+admin.post('/tables', forStaff('menu', async (db, req, res) => {
   const { rows } = await db.query('INSERT INTO tables (shop_id, name, token) VALUES ($1,$2,$3) RETURNING *', [db.shopId, tableName(req.body), newToken()]);
   res.status(201);
   return rows[0];
 }));
-admin.put('/tables/:id', forStaff(async (db, req) => {
+admin.put('/tables/:id', forStaff('menu', async (db, req) => {
   const { rows } = await db.query(
     'UPDATE tables SET name = $3, active = $4 WHERE shop_id = $1 AND id = $2 RETURNING *', [db.shopId, id(req), tableName(req.body), req.body?.active !== false]);
   if (!rows[0]) throw httpError(404, 'ไม่พบโต๊ะ');
   return rows[0];
 }));
-admin.post('/tables/:id/clear', forStaff((db, req) => clearTable(db, id(req), { seenTotal: req.body?.total })));
+admin.post('/tables/:id/clear', forStaff('bills', (db, req) => clearTable(db, id(req), { seenTotal: req.body?.total, mayCancel: can(req, 'void') })));
 
 // Staff saw the call at the table. Only used by back office pages that were
 // opened before alerts moved to /admin/live.
-admin.post('/tables/:id/ack', forStaff(async (db, req) => {
+admin.post('/tables/:id/ack', forStaff('bills', async (db, req) => {
   const type = String(req.body?.type ?? '');
   if (!REQUEST_TYPES.includes(type)) throw httpError(400, 'ประเภทคำขอไม่ถูกต้อง');
   const table = await tableById(db, id(req));
@@ -410,13 +449,13 @@ admin.post('/tables/:id/ack', forStaff(async (db, req) => {
   return { ok: true };
 }));
 
-admin.get('/tables/:id/bill', forStaff(async (db, req) =>
+admin.get('/tables/:id/bill', forStaff('bills', async (db, req) =>
   billWithPayment(db, await currentBill(db, await tableById(db, id(req))))));
 
 const PAYMENT_METHODS = ['cash', 'promptpay'];
 const withShopName = async (db, bill) => ({ ...bill, shop_name: (await loadSettings(db)).shop_name });
 
-admin.post('/tables/:id/checkout', forStaff(async (db, req) => {
+admin.post('/tables/:id/checkout', forStaff('bills', async (db, req) => {
   const method = PAYMENT_METHODS.includes(req.body?.method) ? req.body.method : 'cash';
   return withShopName(db, await checkout(db, id(req), { method, seenTotal: req.body?.total, received: req.body?.cash_received }));
 }));
@@ -424,18 +463,21 @@ admin.post('/tables/:id/checkout', forStaff(async (db, req) => {
 // ---------- staff: bill history ----------
 const day = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value : '');
 
-admin.get('/bills', forStaff(async (db, req) => {
+admin.get('/bills', forStaff('bills', async (db, req) => {
   const { q = '', from, to, offset } = req.query;
-  return withShopName(db, await searchBills(db, { search: String(q), from: day(from), to: day(to), offset: Math.max(0, Number(offset) || 0) }));
+  const found = await searchBills(db, { search: String(q), from: day(from), to: day(to), offset: Math.max(0, Number(offset) || 0) });
+  // How much was sold is for those who may see the sales.
+  if (!can(req, 'sales')) found.summary = { count: found.summary.count };
+  return withShopName(db, found);
 }));
-admin.get('/bills/:id', forStaff(async (db, req) => withShopName(db, await billById(db, id(req)))));
-admin.post('/bills/:id/void', forStaff(async (db, req) => {
+admin.get('/bills/:id', forStaff('bills', async (db, req) => withShopName(db, await billById(db, id(req)))));
+admin.post('/bills/:id/void', forStaff('void', async (db, req) => {
   const { reason, cancel_orders: cancelOrders } = req.body ?? {};
   return withShopName(db, await voidBill(db, id(req), { reason, cancelOrders: !!cancelOrders }));
 }));
 
 // ---------- staff: sales reports ----------
-admin.get('/reports/sales', forStaff((db, req) => {
+admin.get('/reports/sales', forStaff('sales', (db, req) => {
   const group = ['day', 'month', 'year'].includes(req.query.group) ? req.query.group : 'day';
   const year = Number(req.query.year) || new Date().getFullYear();
   const month = Math.min(12, Math.max(1, Number(req.query.month) || 1));
@@ -443,12 +485,12 @@ admin.get('/reports/sales', forStaff((db, req) => {
 }));
 
 // Invalidate the old QR code, e.g. if a photo of it was shared.
-admin.post('/tables/:id/regenerate', forStaff(async (db, req) => {
+admin.post('/tables/:id/regenerate', forStaff('menu', async (db, req) => {
   const { rows } = await db.query('UPDATE tables SET token = $3 WHERE shop_id = $1 AND id = $2 RETURNING *', [db.shopId, id(req), newToken()]);
   if (!rows[0]) throw httpError(404, 'ไม่พบโต๊ะ');
   return rows[0];
 }));
-admin.delete('/tables/:id', forStaff(async (db, req) => {
+admin.delete('/tables/:id', forStaff('menu', async (db, req) => {
   // Orders belong to their table; deleting it would also delete past sales.
   const table = await tableById(db, id(req), 'FOR UPDATE');
   const used = await db.query('SELECT 1 FROM orders WHERE shop_id = $1 AND table_id = $2 LIMIT 1', [db.shopId, table.id]);
@@ -458,8 +500,18 @@ admin.delete('/tables/:id', forStaff(async (db, req) => {
 }));
 
 // ---------- staff: shop settings ----------
-admin.get('/settings', forStaff(loadSettings));
-admin.put('/settings', forStaff((db, req) => saveSettings(db, req.body)));
+admin.get('/settings', forStaff('settings', loadSettings));
+admin.put('/settings', forStaff('settings', (db, req) => saveSettings(db, req.body)));
+
+// ---------- staff: people and devices ----------
+admin.get('/staff', allow('staff'), account(accounts.listStaff));
+admin.post('/staff', allow('staff'), account(accounts.addStaff));
+admin.post('/staff/:id/secret', allow('staff'), account(accounts.renewSecret));
+admin.delete('/staff/:id', allow('staff'), account(accounts.removeStaff));
+admin.post('/devices', allow('staff'), account(accounts.bindDevice));
+admin.delete('/devices/:id', allow('staff'), account(accounts.removeDevice));
+admin.post('/shared-pin/close', allow('managers'), account(accounts.closeSharedPin));
+api.post('/staff/password', allow('kitchen'), account(accounts.changePassword));
 
 api.use('/admin', admin);
 api.use(() => {

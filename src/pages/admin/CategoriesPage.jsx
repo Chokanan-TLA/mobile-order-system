@@ -22,7 +22,7 @@ export default function CategoriesPage() {
   // Returns whether it was saved.
   const send = async (path, options, done) => {
     try {
-      await api(`/admin/categories${path}`, { ...options, staff: true });
+      await api(`/admin/categories${path}`, options);
       toast(done);
       return true;
     } catch (e) {

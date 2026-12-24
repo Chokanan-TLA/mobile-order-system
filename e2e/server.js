@@ -7,9 +7,9 @@ import express from 'express';
 
 export async function startSite() {
   process.env.PGLITE_DIR = 'memory';
-  process.env.ADMIN_PIN = '1234';
   const { default: api } = await import('../server/app.js');
   const { query } = await import('../server/db.js');
+  const accounts = await import('../server/testAccounts.js');
   await query(`SELECT setval('orders_id_seq', 5000), setval('bills_id_seq', 7000)`);
 
   const dist = path.resolve(import.meta.dirname, '../dist');
@@ -18,5 +18,5 @@ export async function startSite() {
   site.use((req, res, next) => (req.path.startsWith('/api/') ? api(req, res, next) : res.sendFile(path.join(dist, 'index.html'))));
   const server = site.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
-  return { url: `http://localhost:${server.address().port}`, close: () => server.closeAllConnections() ?? server.close() };
+  return { url: `http://localhost:${server.address().port}`, query, ...accounts, close: () => server.closeAllConnections() ?? server.close() };
 }
