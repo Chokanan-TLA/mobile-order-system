@@ -1,22 +1,22 @@
 // Two shops on one site: no address of the API may show or change anything of
 // the other shop. Every address has to be in CASES below, or a test fails.
-import { before, mock, test } from 'node:test';
+import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { routers } from './app.js';
 import { inShop } from './db.js';
-import { staff } from './staff.js';
+import { device, person } from './testAccounts.js';
 import { base, sql } from './testing.js';
 
 const TABLES = ['categories', 'menu_items', 'tables', 'orders', 'order_items', 'service_requests', 'bills', 'settings', 'images'];
 // Everything a shop saves has its mark in it, so it is easy to find where it does not belong.
+const ACCOUNT_TABLES = ['shop_members', 'devices', 'sessions', 'password_links', 'audit_logs'];
 const FIRST = { id: 1, mark: 'ครัวหนึ่ง', price: 11 };
 const SECOND = { id: 2, mark: 'ครัวสอง', price: 700 };
 
 before(async () => {
   await sql(`INSERT INTO shops (slug) VALUES ('second')`);
-  // Staff of either shop. How they sign in to the second one comes with accounts.
-  mock.method(staff, 'shopOf', (req) => Number(req.get('x-test-shop')) || null);
   for (const shop of [FIRST, SECOND]) {
+    shop.owner = await person({ shopId: shop.id, name: `เจ้าของ ${shop.mark}`, email: `owner${shop.id}@example.com`, password: `รหัสของ ${shop.mark}` });
     const payment = { enabled: true, mode: 'image', account_name: shop.mark, qr_image: image(`qr ${shop.mark}`) };
     await done(as(shop, 'PUT', '/admin/settings', { shop_name: shop.mark, logo: image(`logo ${shop.mark}`), payment }));
   }
@@ -24,13 +24,12 @@ before(async () => {
 
 const image = (text) => `data:image/png;base64,${Buffer.from(text).toString('base64')}`;
 
-// A request by the staff of `shop`; customers send only what is in the address.
-async function as(shop, method, path, body) {
-  const res = await fetch(base() + path, {
-    method, headers: { 'content-type': 'application/json', 'x-test-shop': shop.id }, body: body && JSON.stringify(body),
-  });
+// A request by the owner of `shop`; customers send only what is in the address.
+const as = (shop, method, path, body) => send(shop.owner.cookie, method, path, body);
+async function send(cookie, method, path, body) {
+  const res = await fetch(base() + path, { method, headers: { 'content-type': 'application/json', cookie }, body: body && JSON.stringify(body) });
   const text = await res.text();
-  return { status: res.status, text, json: () => JSON.parse(text) };
+  return { status: res.status, text, json: () => JSON.parse(text), session: res.headers.getSetCookie().find((c) => c.startsWith('mo_session='))?.split(';')[0] };
 }
 async function done(request) {
   const res = await request;
@@ -52,11 +51,15 @@ async function thingsOf(shop) {
   const call = await add(`/tables/${table.token}/requests`, { type: 'waiter' });
   await orderAt(paidTable);
   const bill = await add(`/admin/tables/${paidTable.id}/checkout`, { method: 'cash' });
-  return { shop, category, item, table, emptyTable, order, call, bill };
+  const cashier = await person({ shopId: shop.id, role: 'cashier', name: name('แคชเชียร์'), pin: '246810' });
+  const manager = await person({ shopId: shop.id, role: 'manager', name: name('ผู้จัดการ'), email: `manager${count}@example.com` });
+  const tablet = await device({ shopId: shop.id, name: name('แท็บเล็ต') });
+  return { shop, category, item, table, emptyTable, order, call, bill, cashier, manager, tablet };
 }
 
 const rowsOf = async (shop) => Object.fromEntries(await Promise.all(
-  TABLES.map(async (t) => [t, await sql(`SELECT * FROM ${t} WHERE shop_id = $1 ORDER BY 2, 1`, [shop.id])])));
+  [['shops', 'id'], ...[...TABLES, ...ACCOUNT_TABLES].map((t) => [t, 'shop_id'])].map(
+    async ([t, column]) => [t, await sql(`SELECT * FROM ${t} WHERE ${column} = $1 ORDER BY 2, 1`, [shop.id])])));
 
 // ---- the kinds of addresses ----
 // Shows things: those of the own shop, and they are not mixed.
@@ -98,6 +101,15 @@ const firstShop = (path) => async (mine, theirs) => {
   const { text } = await as(mine.shop, 'GET', path);
   assert.ok(text.includes(FIRST.mark) && !text.includes(SECOND.mark));
 };
+// Signs somebody of the own shop in, and that is the shop they are in then.
+const signsIn = (cookie, body) => async (mine, theirs, method, path) => {
+  const res = await send(cookie(mine), method, path, body(mine, theirs));
+  assert.equal(res.status, 200, res.text);
+  const { text } = await send(res.session, 'GET', '/kitchen/orders');
+  assert.ok(text.includes(mine.shop.mark) && !text.includes(theirs.shop.mark));
+};
+const linkFor = async (mine) => (await done(as(mine.shop, 'POST', `/admin/staff/${mine.manager.id}/secret`))).link;
+const noCookie = () => '';
 const NOT_OF_A_SHOP = () => {};
 const picture = (kind) => async (mine) => {
   const { text } = await as(mine.shop, 'GET', `/shops/${mine.shop.id}/${kind}`);
@@ -110,6 +122,8 @@ const THIS_YEAR = new Date().getFullYear();
 const CASES = {
   'GET /health': NOT_OF_A_SHOP,
   'POST /staff/login': NOT_OF_A_SHOP,
+  'POST /staff/shared-pin': NOT_OF_A_SHOP, // the first shop only, see accounts.test.js
+  'POST /staff/setup': NOT_OF_A_SHOP, // the first shop only, see accounts.test.js
   'GET /images/:id': NOT_OF_A_SHOP, // whoever knows the address, like any picture on the web
   'GET /menu': firstShop('/menu'),
   'GET /shop/logo': firstShop('/shop/logo'),
@@ -136,6 +150,53 @@ const CASES = {
     assert.equal((await sql('SELECT id FROM orders WHERE table_id = $1', [mine.table.id])).length, 1);
     await adds(() => ordering(mine.item), 'orders')(mine, theirs, method, path);
   },
+
+  'GET /staff/session': async (mine) => {
+    const res = await send(`${mine.shop.owner.cookie}; ${mine.tablet.cookie}`, 'GET', '/staff/session');
+    const { user, device: here } = res.json();
+    assert.equal(user.name, `เจ้าของ ${mine.shop.mark}`);
+    assert.equal(here.shop_name, mine.shop.mark);
+    assert.ok(here.people.length && here.people.every((p) => p.name.includes(mine.shop.mark)));
+    return res;
+  },
+  'POST /staff/sign-in': signsIn(noCookie, ({ shop }) => ({ email: `owner${shop.id}@example.com`, password: `รหัสของ ${shop.mark}` })),
+  'POST /staff/pin': all(
+    async (mine, theirs, method, path) => {
+      const { status } = await send(mine.tablet.cookie, method, path, { user_id: theirs.cashier.id, pin: '246810' });
+      assert.equal(status, 401);
+    },
+    signsIn((mine) => mine.tablet.cookie, (mine) => ({ user_id: mine.cashier.id, pin: '246810' })),
+  ),
+  'POST /staff/sign-out': async (mine, _theirs, method, path) => {
+    await done(send(mine.cashier.cookie, method, path));
+    assert.equal((await send(mine.cashier.cookie, 'GET', '/kitchen/orders')).status, 401);
+  },
+  'POST /staff/link': async (mine, _theirs, method, path) => {
+    const res = await send('', method, path, { token: await linkFor(mine) });
+    assert.equal(res.json().name, mine.manager.name);
+  },
+  'POST /staff/link/password': async (mine, theirs, method, path) => {
+    const token = await linkFor(mine);
+    await signsIn(noCookie, () => ({ token, password: 'รหัสผ่านใหม่' }))(mine, theirs, method, path);
+  },
+  'POST /staff/password': async (mine, _theirs, method, path) => {
+    const old = `รหัสของ ${mine.shop.mark}`;
+    await done(as(mine.shop, method, path, { current: old, password: `${old} ใหม่` }));
+    await done(as(mine.shop, method, path, { current: `${old} ใหม่`, password: old }));
+  },
+  'GET /admin/staff': shows(() => '/admin/staff'),
+  'POST /admin/staff': async (mine, _theirs, method, path) => {
+    const { id } = await done(as(mine.shop, method, path, { name: `ครัว ${mine.shop.mark}`, role: 'kitchen', shop_id: 3 - mine.shop.id }));
+    assert.deepEqual(await sql('SELECT shop_id FROM shop_members WHERE user_id = $1', [id]), [{ shop_id: mine.shop.id }]);
+  },
+  'POST /admin/staff/:id/secret': all(about('cashier', {}), about('manager', {})),
+  'DELETE /admin/staff/:id': all(about('cashier'), about('manager')),
+  'POST /admin/devices': async (mine, _theirs, method, path) => {
+    await done(as(mine.shop, method, path, { name: `ผูกใหม่ ${++count} ${mine.shop.mark}` }));
+    assert.deepEqual(await sql('SELECT shop_id FROM devices WHERE name LIKE $1', [`ผูกใหม่ ${count} %`]), [{ shop_id: mine.shop.id }]);
+  },
+  'DELETE /admin/devices/:id': about('tablet'),
+  'POST /admin/shared-pin/close': async (mine, _theirs, method, path) => { await done(as(mine.shop, method, path)); },
 
   'GET /staff/requests': shows(() => '/staff/requests'),
   'PATCH /staff/requests/:id': about('call', {}),
@@ -286,7 +347,7 @@ test('a query that forgets its shop reaches only the rows of the shop it runs in
       assert.deepEqual(left, TABLES.map((name) => theirs[name].length));
       throw new Error('put everything back');
     }), /put everything back/);
-    for (const name of ['shops', 'users', 'shop_members', 'audit_logs']) {
+    for (const name of ['shops', 'users', 'sign_in_tries', ...ACCOUNT_TABLES]) {
       await assert.rejects(inShop(shop.id, (db) => db.query(`SELECT * FROM ${name}`)), /permission denied/, name);
     }
   }
@@ -301,10 +362,12 @@ test('without a shop there is nothing to see, and the next request does not inhe
   for (const nobody of [undefined, null, 0, -1, NaN, 1.5, '1', "1'; DROP TABLE orders"]) await assert.rejects(inShop(nobody, () => {}), /Not a shop/);
 });
 
+const WITHOUT_SESSION = ['session', 'sign-in', 'sign-out', 'pin', 'shared-pin', 'setup', 'link', 'link/password'].map((path) => `/staff/${path}`);
 test('staff who are not signed in get nothing, whatever shop they ask for', async () => {
   const { table: t, item } = await thingsOf(SECOND);
   for (const [address, check] of Object.entries(CASES)) {
     const [method, path] = address.split(' ');
+    if (WITHOUT_SESSION.includes(path)) continue;
     if (!/^\/(admin|kitchen|staff)/.test(path) && !path.endsWith('/status')) continue;
     const res = await fetch(`${base()}${path.replace(':id', t.id)}?shop_id=2&shop=2`, {
       method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify({ shop_id: 2, ids: [item.id] }),

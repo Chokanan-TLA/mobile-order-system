@@ -35,7 +35,7 @@ export default function ItemEditor({ item, cats, onClose, onSaved }) {
     if (free && !(await confirmDialog('ลูกค้าจะสั่งเมนูนี้ได้โดยไม่เสียเงิน', { title: 'ราคา 0 บาท ถูกต้องไหม?', okText: 'บันทึกราคา 0' }))) return;
     setSaving(true);
     try {
-      await api(f.id ? `/admin/items/${f.id}` : '/admin/items', { method: f.id ? 'PUT' : 'POST', body: f, staff: true });
+      await api(f.id ? `/admin/items/${f.id}` : '/admin/items', { method: f.id ? 'PUT' : 'POST', body: f });
       toast(`${f.id ? 'บันทึก' : 'เพิ่ม'} "${f.name.trim()}" แล้ว`);
       onSaved();
     } catch (err) {

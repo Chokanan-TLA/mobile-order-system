@@ -233,9 +233,14 @@ span.logo { display: grid; place-items: center; background: var(--brand); color:
 
 .center-msg { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-md); padding: var(--space-xl); text-align: center; text-wrap: balance; }
 .center-msg p { margin: 0; }
-.pin-box { width: min(340px, 100%); display: grid; gap: var(--space-md); padding: var(--space-xl); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow-lg); }
-.pin-box h2 { margin: 0; }
-.pin-box input { font-size: var(--text-xl); text-align: center; letter-spacing: .3em; }
+.pin-box { width: min(340px, 100%); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); padding: var(--space-xl); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow-lg); }
+.pin-box h1 { margin: 0; }
+.pin-box form { display: grid; gap: var(--space-md); }
+.pin-box .field { text-align: left; }
+.pin-box .pin { width: 100%; font-size: var(--text-xl); text-align: center; letter-spacing: .3em; }
+.people-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); margin: 0; }
+.people-pick .btn { justify-content: flex-start; min-width: 0; text-align: left; }
+.other-ways { display: grid; padding-top: var(--space-sm); border-top: 1px solid var(--line); }
 
 /* ---------- customer ---------- */
 /* The bars reach the edges of the screen. What is in them and below them has the
@@ -415,6 +420,12 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
 
 /* categories: rows like a table, cards on phones */
 .cat-list { overflow: hidden; }
+.staff-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-sm) var(--space-md); padding: var(--space-sm) var(--space-lg); }
+.staff-actions { display: flex; justify-content: flex-end; gap: var(--space-sm); }
+.device-list { margin: 0; }
+.device-list li { display: flex; align-items: center; gap: var(--space-md); padding: var(--space-sm) 0; border-top: 1px solid var(--line); }
+.device-list .item-text { flex: 1; }
+.new-pin { padding: var(--space-lg); border-radius: var(--radius-sm); background: var(--soft); font-size: var(--text-2xl); font-weight: var(--amount); letter-spacing: .3em; text-align: center; }
 .cat-head, .cat-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: var(--space-md); padding: var(--space-sm) var(--space-md); }
 .cat-head { background: var(--soft); color: var(--muted); font-size: var(--text-sm); font-weight: var(--label); }
 .cat-row { border-top: 1px solid var(--line); }
@@ -566,7 +577,7 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
   .admin-bar, .alerts, .admin-main { padding-inline: var(--space-lg); }
   .admin-bar { justify-content: space-between; padding-block: var(--space-xs); }
   .admin-main { padding-block: var(--space-lg) calc(var(--nav-h) + var(--space-xl)); }
-  .admin-nav { position: fixed; inset: auto 0 0; z-index: 10; height: var(--nav-h); display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow-sm); }
+  .admin-nav { position: fixed; inset: auto 0 0; z-index: 10; height: var(--nav-h); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow-sm); }
   .admin-nav a { position: relative; flex-direction: column; justify-content: center; gap: var(--space-xs); padding: var(--space-xs); border-radius: 0; font-size: var(--text-xs); }
   .admin-nav a.active { background: none; }
   .admin-nav a.active::before { content: ''; position: absolute; top: 0; width: 36px; height: 3px; background: var(--brand); }
@@ -580,6 +591,8 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
   .span2 { grid-column: auto; }
   .item-row { flex-wrap: wrap; row-gap: var(--space-xs); }
   .item-price { min-width: 0; }
+  .staff-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .staff-actions { grid-column: 1 / -1; justify-content: flex-start; }
   .item-controls { flex: 1 0 100%; }
   .item-controls .toggle { margin: 0 auto 0 0; }
   .picture { grid-template-columns: 80px minmax(0, 1fr); }

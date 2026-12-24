@@ -7,7 +7,7 @@ import { usePolling } from './usePolling.js';
 // Data that other people change too: asks for `path` every `ms` while the page
 // is visible. `data` is `initial` until the first answer. `error` is why the
 // last try failed, or null.
-export function useLiveData(path, ms, { initial = null, staff = false, onData, onSignedOut } = {}) {
+export function useLiveData(path, ms, { initial = null, onData, onSignedOut } = {}) {
   const [saved, setSaved] = useState(initial);
   const [saving, setSaving] = useState([]); // changes on their way to the server
   const [error, setError] = useState(null);
@@ -17,7 +17,7 @@ export function useLiveData(path, ms, { initial = null, staff = false, onData, o
   const reload = async () => {
     const request = ++newest.current;
     try {
-      const answer = await apiIfNew(path, version.current, { staff });
+      const answer = await apiIfNew(path, version.current);
       if (request !== newest.current) return; // asked again since: this one is too old
       setError(null);
       if (!answer) return;
@@ -26,7 +26,7 @@ export function useLiveData(path, ms, { initial = null, staff = false, onData, o
       setSaved(answer.data);
     } catch (e) {
       if (request !== newest.current) return;
-      if (e.status === 401 && onSignedOut) onSignedOut();
+      if ([401, 403].includes(e.status) && onSignedOut) onSignedOut();
       else setError(e);
     }
   };

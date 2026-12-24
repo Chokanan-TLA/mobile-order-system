@@ -1,16 +1,18 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import Home from './pages/Home.jsx';
 import Order from './pages/Order.jsx';
 import Kitchen from './pages/Kitchen.jsx';
 import Admin from './pages/Admin.jsx';
+import { SetPassword, Setup } from './pages/Account.jsx';
 import MenuPage from './pages/admin/MenuPage.jsx';
 import CategoriesPage from './pages/admin/CategoriesPage.jsx';
 import TablesPage from './pages/admin/TablesPage.jsx';
 import QrPage from './pages/admin/QrPage.jsx';
 import SalesPage from './pages/admin/SalesPage.jsx';
 import BillsPage from './pages/admin/BillsPage.jsx';
+import StaffPage from './pages/admin/StaffPage.jsx';
 import SettingsPage from './pages/admin/SettingsPage.jsx';
 import { DialogHost } from './components/Dialog.jsx';
 import { ToastHost } from './components/Toast.jsx';
@@ -20,6 +22,8 @@ import './styles.css';
 const router = createBrowserRouter([
   { path: '/t/:token', element: <Order /> },
   { path: '/kitchen', element: <Kitchen /> },
+  { path: '/setup', element: <Setup /> },
+  { path: '/set-password', element: <SetPassword /> },
   {
     path: '/admin',
     element: <Admin />,
@@ -30,8 +34,11 @@ const router = createBrowserRouter([
       { path: 'tables/qr', element: <QrPage /> },
       { path: 'sales', element: <SalesPage /> },
       { path: 'sales/bills', element: <BillsPage /> },
+      { path: 'staff', element: <StaffPage /> },
       { path: 'settings', element: <SettingsPage /> },
-      ...[{ index: true }, { path: '*' }].map((route) => ({ ...route, element: <Navigate to="/admin/menu" replace /> })),
+      // Admin.jsx goes on to the first page this person may see.
+      { index: true, element: null },
+      { path: '*', element: null },
     ],
   },
   { path: '*', element: <Home /> },
