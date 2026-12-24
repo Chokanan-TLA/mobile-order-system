@@ -133,6 +133,8 @@ const rowSecurity = (table) => [
 // to a new version. The version before must keep working after them (pages that
 // are still open, going back to it): add columns and tables, never rename or
 // drop. Previews on Vercel have a database of their own.
+// `busy` names the tables a change touches that customers use all the time, new
+// references to them included. Without it every table is locked.
 export const MIGRATIONS = [
   { id: '001-base', sql: BASE },
   {
@@ -276,6 +278,7 @@ export const MIGRATIONS = [
     // Signing in with an account of one's own (accounts.js). The shop role gets no
     // rights on any of these: only the hashes of secrets are kept, but still.
     id: '009-accounts',
+    busy: ['shops'],
     sql: [
       // The PIN that everybody shared works until the owner closes it.
       'ALTER TABLE shops ADD COLUMN shared_pin_closed_at TIMESTAMPTZ',
@@ -313,8 +316,6 @@ export const MIGRATIONS = [
       )`,
       // Wrong passwords and PINs (tries.js). name = hash of what was tried.
       'CREATE TABLE sign_in_tries (name TEXT PRIMARY KEY, tries INTEGER NOT NULL, until TIMESTAMPTZ NOT NULL)',
-      // For the limit on orders per table.
-      'CREATE INDEX orders_table_time_idx ON orders(table_id, created_at)',
     ],
   },
 ];
@@ -324,13 +325,14 @@ const isEmpty = async (db) =>
 
 const appliedMigrations = async (db) => new Set((await db.query('SELECT id FROM schema_migrations')).rows.map((r) => r.id));
 
-// Takes all tables before the first one is changed. Customers may be ordering at
+// Takes all tables (or only `busy` ones) before the first one is changed. Customers may be ordering at
 // this moment: an order that is being saved holds some tables and waits for the
 // next, which this may hold already. Then the order goes first: this lets go of
 // every table and tries again.
-async function lockTables(db) {
+async function lockTables(db, busy) {
   const { rows: [{ tables }] } = await db.query(
-    `SELECT string_agg(quote_ident(tablename), ', ') AS tables FROM pg_tables WHERE schemaname = 'public' AND pg_has_role(tableowner, 'USAGE')`);
+    `SELECT string_agg(quote_ident(tablename), ', ') AS tables FROM pg_tables
+     WHERE schemaname = 'public' AND pg_has_role(tableowner, 'USAGE') AND ($1::text[] IS NULL OR tablename = ANY($1))`, [busy]);
   await db.query(`SET LOCAL lock_timeout = '100ms'`);
   for (let tries = 1; ; tries++) {
     await db.query('SAVEPOINT nothing_locked');
@@ -356,7 +358,7 @@ export async function migrate(client) {
     const done = await appliedMigrations(db);
     const pending = MIGRATIONS.filter((m) => !done.has(m.id));
     if (!pending.length) return;
-    await lockTables(db);
+    await lockTables(db, pending.every((m) => m.busy) ? [...new Set(pending.flatMap((m) => m.busy))] : null);
     for (const m of pending) {
       for (const stmt of m.sql) await db.query(stmt);
       await db.query('INSERT INTO schema_migrations (id) VALUES ($1)', [m.id]);

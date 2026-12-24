@@ -120,6 +120,21 @@ test('the change waits for customers who are ordering, and is made completely or
   assert.equal(await made(), true);
 });
 
+test('a change that says which tables it touches leaves the others to the customers', async () => {
+  const db = await database();
+  await migrate(db.client);
+  await db.rows('DROP TABLE sessions, password_links, devices, sign_in_tries');
+  await db.rows('ALTER TABLE shops DROP COLUMN shared_pin_closed_at');
+  await db.rows(`DELETE FROM schema_migrations WHERE id = '009-accounts'`);
+  const locked = [];
+  await migrate(during(db, (text) => { if (text.startsWith('LOCK TABLE')) locked.push(text); }));
+  assert.deepEqual(locked, ['LOCK TABLE shops IN ACCESS EXCLUSIVE MODE']);
+  // What customers use and nobody announced: a lock on one of them could end in a deadlock.
+  const [m] = MIGRATIONS.filter(({ id }) => id === '009-accounts');
+  const touched = SHOP_TABLES.filter((t) => m.sql.some((text) => new RegExp(`(ALTER TABLE|ON|REFERENCES) ${t}\\b`).test(text)));
+  assert.deepEqual(touched, []);
+});
+
 test('every shop counts its orders and bills from 1, and a number is only used up by what was saved', async () => {
   const db = await shopInUse();
   await migrate(db.client);
