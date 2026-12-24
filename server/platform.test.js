@@ -77,6 +77,9 @@ test('an owner of the first shop with the setup code becomes the platform admin,
   const claim = (cookie, code) => send(cookie, 'POST', '/platform/claim', { body: { code } });
   const [me, partner] = [await person({ role: 'owner' }), await person({ role: 'owner' })];
   const { owner: elsewhere } = await open();
+  // Whoever has a link for this account would otherwise get the platform with it.
+  const linkFor = async ({ id }) => ok(await asAdmin('POST', '/shops/1/link', { user_id: id })).link;
+  const links = { [me.id]: await linkFor(me), [partner.id]: await linkFor(partner) };
   await sql('UPDATE users SET is_platform_admin = FALSE');
   delete process.env.OWNER_SETUP_CODE;
   refused(await claim(me.cookie, ''), 409);
@@ -91,7 +94,9 @@ test('an owner of the first shop with the setup code becomes the platform admin,
   assert.equal((await session_(elsewhere)).claim, false);
   const answers = await Promise.all([claim(me.cookie, CODE), claim(partner.cookie, CODE)]);
   assert.deepEqual(answers.map((a) => a.status).sort(), [200, 403]);
-  assert.equal((await sql('SELECT 1 FROM users WHERE is_platform_admin')).length, 1);
+  const platformAdmins = await sql('SELECT id FROM users WHERE is_platform_admin');
+  assert.equal(platformAdmins.length, 1);
+  refused(await send('', 'POST', '/staff/link/password', { body: { token: links[platformAdmins[0].id], password: PASSWORD } }), 404);
   assert.equal((await session_(me.cookie)).claim, false);
   refused(await claim(me.cookie, CODE), 403);
   await sql('UPDATE users SET is_platform_admin = FALSE');
@@ -255,6 +260,7 @@ test('a platform admin looks at a shop without changing anything, and each time 
   assert.equal(ok(await look('GET', '/admin/tables')).length, 5);
   const { user, shop: here } = await session_(admin.cookie, shop.slug);
   assert.deepEqual([user.read_only, user.viewing, user.role, here.slug], [true, true, null, shop.slug]);
+  assert.ok(!user.can.includes('void') && !user.can.includes('managers'));
 
   const everything = async () => JSON.stringify(await Promise.all(['categories', 'menu_items', 'tables', 'orders', 'bills', 'settings', 'service_requests', 'shop_members', 'devices', 'password_links']
     .map((t) => sql(`SELECT * FROM ${t} WHERE shop_id = $1 ORDER BY 1, 2`, [shop.id]))));
