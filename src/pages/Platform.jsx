@@ -159,7 +159,8 @@ function Shops({ me, logout }) {
                       <li key={o.id}>
                         <div className="item-text">
                           <strong className="one-line">{o.name}</strong>
-                          <div className="muted small one-line" title={o.email}>{o.email}{o.invited && ' · ยังไม่ตั้งรหัสผ่าน'}</div>
+                          <div className="muted small one-line" title={o.email}>{o.email}</div>
+                          {o.invited && <div className="muted small">ยังไม่ตั้งรหัสผ่าน</div>}
                         </div>
                         {!o.platform && <Button kind="ghost" className="small" aria-label={`ลิงก์ตั้งรหัสผ่าน ${o.name}`} onClick={() => newLink(shop, o)}>ลิงก์ตั้งรหัสผ่าน</Button>}
                       </li>
