@@ -371,6 +371,25 @@ test('a shop cannot reset the password of somebody who also works in another one
   refused(await owner.post(`/admin/staff/${admin.id}/secret`), 409);
 });
 
+test('what one shop does with somebody leaves the other shop they work in alone', async () => {
+  const [{ id: shopId }] = await sql(`INSERT INTO shops (slug) VALUES ('second') RETURNING id`);
+  const manager = await person({ role: 'manager' });
+  const cashier = await person({ role: 'cashier', pin: '482913' });
+  await sql(`INSERT INTO shop_members (shop_id, user_id, role) VALUES ($1, $2, 'owner')`, [shopId, manager.id]);
+  await sql(`INSERT INTO shop_members (shop_id, user_id, role, pin_hash) VALUES ($1, $2, 'cashier', 'theirs')`, [shopId, cashier.id]);
+  const there = new Browser(await session({ shopId, userId: cashier.id }));
+  const boss = new Browser(manager.cookie);
+
+  ok(await boss.post(`/admin/staff/${cashier.id}/secret`));
+  assert.equal(await new Browser(cashier.cookie).who(), null);
+  assert.ok(await there.who());
+  ok(await boss.send('DELETE', `/admin/staff/${cashier.id}`));
+  assert.ok(await there.who());
+  assert.deepEqual(await sql('SELECT shop_id, pin_hash FROM shop_members WHERE user_id = $1', [cashier.id]), [{ shop_id: shopId, pin_hash: 'theirs' }]);
+  // Manager here and owner there, and each counts in its own shop.
+  ok(await new Browser(await session({ shopId, userId: manager.id })).send('DELETE', `/admin/staff/${cashier.id}`));
+});
+
 test('changing your own password needs the current one and signs out the other browsers', async () => {
   const address = email();
   await person({ email: address, password: PASSWORD });
