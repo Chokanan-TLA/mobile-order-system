@@ -21,7 +21,7 @@ function statesOf(table) {
 }
 
 export default function TablesPage() {
-  const { me, tables, requests, reload, acknowledge, openBill } = useAdmin();
+  const { me, base, tables, requests, reload, acknowledge, openBill } = useAdmin();
   const [filter, setFilter] = useState('all');
   const [busy, setBusy] = useState(null); // the id of the table whose "clear" waits for the server
   const now = useNow();
@@ -71,7 +71,7 @@ export default function TablesPage() {
         ))}
       </div>
 
-      {tables.length === 0 && <div className="empty"><p className="muted">ยังไม่มีโต๊ะ</p>{me.can.includes('menu') && <Link className="btn primary" to="/admin/tables/qr"><Icon name="plus" />เพิ่มโต๊ะ</Link>}</div>}
+      {tables.length === 0 && <div className="empty"><p className="muted">ยังไม่มีโต๊ะ</p>{me.can.includes('menu') && <Link className="btn primary" to={`${base}/admin/tables/qr`}><Icon name="plus" />เพิ่มโต๊ะ</Link>}</div>}
       {tables.length > 0 && shown.length === 0 && <div className="empty"><p className="muted">ไม่มีโต๊ะที่ {STATES[filter]}</p></div>}
       <div className="table-grid">
         {shown.map((t) => {

@@ -304,7 +304,7 @@ span.logo { display: grid; place-items: center; background: var(--brand); color:
 /* one colour for each status, on its tab, its column and its tickets */
 .st-new { --status: #3b82f6; } .st-preparing { --status: #f59e0b; } .st-ready { --status: #22c55e; }
 .kds-tabs { display: none; }
-.kds-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: var(--space-md); padding: var(--space-lg); }
+.kds-cols { min-width: 0; margin: 0; border: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: var(--space-md); padding: var(--space-lg); }
 .kds-col { min-height: 60vh; display: grid; align-content: start; gap: var(--space-md); padding: var(--space-md); border-radius: var(--radius-md); background: #292524; }
 .kds-col h2 { display: flex; justify-content: space-between; margin: 0; padding-bottom: var(--space-sm); border-bottom: 3px solid var(--status); }
 .kds-col > p { margin: 0; }
@@ -354,7 +354,15 @@ span.logo { display: grid; place-items: center; background: var(--brand); color:
 .admin-nav a { display: inline-flex; align-items: center; min-height: var(--tap); padding: var(--space-sm) var(--space-md); border-radius: var(--radius-sm); color: var(--muted); font-weight: var(--strong); line-height: 1.35; text-decoration: none; white-space: nowrap; }
 .admin-nav a.active { background: var(--brand-soft); color: var(--brand); }
 .admin-nav .icon { display: none; }
-.admin-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); padding-block: var(--space-xl); }
+.admin-main { padding-block: var(--space-xl); }
+.look-only { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); min-width: 0; margin: 0; padding: 0; border: 0; }
+.look-only:disabled :is(input, select, button) { cursor: not-allowed; }
+/* which shop this is, for people with several shops and people who only look */
+.shop-strip { border-top: 1px solid var(--line); background: var(--card); color: var(--text); font-size: var(--text-sm); }
+.shop-strip > div { display: flex; align-items: center; gap: var(--space-sm); max-width: 1200px; margin: 0 auto; padding: var(--space-xs) var(--space-xl); }
+.shop-strip.looking { background: var(--warn-soft); }
+.shop-strip select { max-width: 360px; }
+.shop-strip .btn { flex-shrink: 0; margin-left: auto; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); }
 .admin-main h2, .admin-main h3, .admin-main p { margin: 0; }
 .desktop-text { white-space: nowrap; }
@@ -422,6 +430,10 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
 .cat-list { overflow: hidden; }
 .staff-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-sm) var(--space-md); padding: var(--space-sm) var(--space-lg); }
 .staff-actions { display: flex; justify-content: flex-end; gap: var(--space-sm); }
+.shop-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); padding: var(--space-lg); }
+.shop-card .page-head { flex-wrap: nowrap; }
+.admin.platform { --nav-h: 0px; } /* no navigation at the bottom */
+.slug-address { overflow-wrap: anywhere; }
 .device-list { margin: 0; }
 .device-list li { display: flex; align-items: center; gap: var(--space-md); padding: var(--space-sm) 0; border-top: 1px solid var(--line); }
 .device-list .item-text { flex: 1; }
@@ -574,7 +586,7 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
 }
 @media (max-width: 767px) {
   .admin { --nav-h: calc(60px + env(safe-area-inset-bottom)); }
-  .admin-bar, .alerts, .admin-main { padding-inline: var(--space-lg); }
+  .admin-bar, .alerts, .admin-main, .shop-strip > div { padding-inline: var(--space-lg); }
   .admin-bar { justify-content: space-between; padding-block: var(--space-xs); }
   .admin-main { padding-block: var(--space-lg) calc(var(--nav-h) + var(--space-xl)); }
   .admin-nav { position: fixed; inset: auto 0 0; z-index: 10; height: var(--nav-h); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow-sm); }

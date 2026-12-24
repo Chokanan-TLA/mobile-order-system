@@ -10,7 +10,7 @@ export const TABS = [
   { name: 'settings', label: 'ตั้งค่า', pages: [['settings', '', 'settings']] },
 ];
 
-// The same with only what these rights open.
-export const tabsFor = (can) => TABS
-  .map((tab) => ({ ...tab, pages: tab.pages.filter(([, , right]) => can.includes(right)).map(([path, label]) => [`/admin/${path}`, label]) }))
+// The same with only what these rights open, in the shop at `base`.
+export const tabsFor = (can, base) => TABS
+  .map((tab) => ({ ...tab, pages: tab.pages.filter(([, , right]) => can.includes(right)).map(([path, label]) => [`${base}/admin/${path}`, label]) }))
   .filter((tab) => tab.pages.length);

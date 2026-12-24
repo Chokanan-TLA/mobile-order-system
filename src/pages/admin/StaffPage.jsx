@@ -8,6 +8,7 @@ import { alertDialog, confirmDialog, promptDialog } from '../../components/Dialo
 import Loading from '../../components/Loading.jsx';
 import Modal from '../../components/Modal.jsx';
 import PasswordField from '../../components/PasswordField.jsx';
+import Secret from '../../components/Secret.jsx';
 import Skeleton from '../../components/Skeleton.jsx';
 import { toast } from '../../components/Toast.jsx';
 import { useAdmin } from '../Admin.jsx';
@@ -186,32 +187,6 @@ function AddPerson({ roles, onClose, onAdded }) {
           {errors.message('email')}
         </label>
       )}
-    </Modal>
-  );
-}
-
-// The only moment that anybody sees it: the server keeps no copy.
-function Secret({ secret: { name, pin, link }, onClose }) {
-  const url = link && `${window.location.origin}/set-password#${link}`;
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      toast('คัดลอกลิงก์แล้ว');
-    } catch {
-      alertDialog('คัดลอกอัตโนมัติไม่ได้ ให้แตะค้างที่ลิงก์แล้วคัดลอกเอง');
-    }
-  };
-  return (
-    <Modal
-      size="sm" title={pin ? `PIN ของ${name}` : `ลิงก์ตั้งรหัสผ่านของ${name}`} onClose={onClose}
-      footer={<><Button onClick={onClose}>ปิด</Button>{url && <Button kind="primary" icon="copy" data-autofocus onClick={copy}>คัดลอกลิงก์</Button>}</>}
-    >
-      {pin && <div className="new-pin">{pin}</div>}
-      {url && <input readOnly aria-label="ลิงก์ตั้งรหัสผ่าน" value={url} onFocus={(e) => e.target.select()} />}
-      <p className="dialog-msg">
-        {pin ? 'จดหรือบอกให้เจ้าตัวตอนนี้ เพราะจะไม่แสดงอีก ถ้าลืมให้กด "PIN ใหม่"'
-          : 'ส่งให้เจ้าตัวเท่านั้น ลิงก์ใช้ได้ครั้งเดียวภายใน 24 ชั่วโมง และจะไม่แสดงอีก'}
-      </p>
     </Modal>
   );
 }

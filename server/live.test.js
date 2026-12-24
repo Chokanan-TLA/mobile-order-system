@@ -29,12 +29,12 @@ test('a table that is closed, or whose QR was replaced, is not found', async () 
 test('an answer that did not change is not sent again', async () => {
   const table = await newTable('โต๊ะไม่เปลี่ยน');
   const tea = await order(table, 'ชาไทยเย็น');
-  const item = (await get('/menu')).items[0];
+  const item = (await get('/admin/menu')).items[0];
   const changes = {
     [`/tables/${table.token}/live`]: () => setStatus(tea, 'preparing'),
     '/kitchen/live': () => setStatus(tea, 'ready'),
     '/admin/live': () => ask(table, 'bill'),
-    '/menu': () => patch(`/admin/items/${item.id}/available`, { available: false }),
+    [`/tables/${table.token}/menu`]: () => patch(`/admin/items/${item.id}/available`, { available: false }),
   };
   for (const [path, change] of Object.entries(changes)) {
     const first = await again(path);
@@ -53,11 +53,13 @@ test('an answer that did not change is not sent again', async () => {
 
 test('customers see the name and the logo of the shop', async () => {
   const picture = (text) => `data:image/png;base64,${Buffer.from(text).toString('base64')}`;
-  assert.deepEqual((await get('/menu')).shop, { name: '', logo_url: null });
+  const table = await newTable('โต๊ะดูชื่อร้าน');
+  const seen = async () => (await get(`/tables/${table.token}/menu`)).shop;
+  assert.deepEqual(await seen(), { name: '', logo_url: null });
   assert.equal((await again('/shops/1/logo')).status, 404);
 
   assert.equal((await put('/admin/settings', { shop_name: 'ครัวบ้านสวน', logo: picture('first') })).status, 200);
-  const { shop } = await get('/menu');
+  const shop = await seen();
   assert.equal(shop.name, 'ครัวบ้านสวน');
   assert.equal((await get('/admin/settings')).logo_url, shop.logo_url);
   const logo = await fetch(new URL(shop.logo_url, base()));
@@ -65,13 +67,13 @@ test('customers see the name and the logo of the shop', async () => {
   assert.match(logo.headers.get('cache-control'), /immutable/); // its address changes with the picture
 
   await put('/admin/settings', { shop_name: 'ครัวบ้านสวน' }); // left out: stays the same
-  assert.equal((await get('/menu')).shop.logo_url, shop.logo_url);
+  assert.equal((await seen()).logo_url, shop.logo_url);
   await put('/admin/settings', { shop_name: 'ครัวบ้านสวน', logo: picture('second') });
-  assert.notEqual((await get('/menu')).shop.logo_url, shop.logo_url);
+  assert.notEqual((await seen()).logo_url, shop.logo_url);
 
   for (const wrong of ['ไม่ใช่รูป', 'data:image/svg+xml;base64,PHN2Zz4=', picture('x'.repeat(600_000))]) {
     assert.equal((await put('/admin/settings', { shop_name: 'ครัวบ้านสวน', logo: wrong })).status, 400);
   }
   await put('/admin/settings', { shop_name: 'ครัวบ้านสวน', logo: null });
-  assert.equal((await get('/menu')).shop.logo_url, null);
+  assert.equal((await seen()).logo_url, null);
 });

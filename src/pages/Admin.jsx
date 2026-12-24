@@ -4,7 +4,8 @@ import { useAlertSound } from '../sound.js';
 import Button from '../components/Button.jsx';
 import Icon from '../components/Icon.jsx';
 import SoundButton from '../components/SoundButton.jsx';
-import StaffGate from '../components/StaffGate.jsx';
+import ShopGate from '../components/ShopGate.jsx';
+import ShopStrip from '../components/ShopStrip.jsx';
 import AlertBar from './admin/AlertBar.jsx';
 import BillModal from './admin/BillModal.jsx';
 import { tabsFor } from './admin/tabs.js';
@@ -15,24 +16,30 @@ import { useLive } from './admin/useLive.js';
 const visit = (location) => (location.key === 'default' ? location.pathname : location.key);
 
 // What the layout shares with its pages:
-// { me, tables, requests, reload(), acknowledge({ requests, orders }), openBill(table) }
+// { me, base, tables, requests, reload(), acknowledge({ requests, orders }), openBill(table) }
 export const useAdmin = useOutletContext;
 
 export default function Admin() {
-  return <StaffGate title="หลังร้าน (Admin)" app="admin">{(gate) => (gate.me.can.includes('bills') ? <Layout {...gate} /> : <Navigate to="/kitchen" replace />)}</StaffGate>;
+  return <ShopGate title="หลังร้าน (Admin)" app="admin">{(gate) => <Layout {...gate} />}</ShopGate>;
 }
 
-function Layout({ me, logout, expired }) {
-  const tabs = tabsFor(me.can);
+const NOTHING = [];
+
+function Layout({ me, info, base, logout, expired }) {
+  const tabs = tabsFor(me.can, base);
   const sound = useAlertSound('admin');
-  const { tables, requests, orders, error, reload, acknowledge } = useLive({ announce: sound.announce, onSignedOut: expired });
+  const lookOnly = me.read_only;
+  const live = useLive({ announce: lookOnly ? () => {} : sound.announce, onSignedOut: expired });
+  const { tables, error, reload, acknowledge } = live;
+  // Who can only look is not asked to do anything.
+  const [requests, orders] = lookOnly ? [NOTHING, NOTHING] : [live.requests, live.orders];
   const [billFor, setBillFor] = useState(null); // the table whose bill is open
   const tablesCalling = new Set(requests.map((r) => r.table_id)).size;
 
   const { pathname } = useLocation();
   const alerts = requests.length + orders.length;
   useEffect(() => {
-    const tab = tabs.find(({ name }) => pathname.startsWith(`/admin/${name}`));
+    const tab = tabs.find(({ name }) => pathname.startsWith(`${base}/admin/${name}`));
     document.title = `${alerts ? `(${alerts}) ` : ''}${tab ? `${tab.label} · ` : ''}หลังร้าน`;
     return () => { document.title = 'Mobile Order'; };
   }, [pathname, alerts]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -55,13 +62,16 @@ function Layout({ me, logout, expired }) {
             ))}
           </nav>
           <div className="row gap">
-            <SoundButton sound={sound} onlyIcon />
-            <Link className="btn ghost" to="/kitchen" aria-label="จอครัว">
-              <Icon name="kitchen" /><span className="desktop-text">จอครัว</span>
-            </Link>
+            {!lookOnly && <SoundButton sound={sound} onlyIcon />}
+            {me.can.includes('kitchen') && (
+              <Link className="btn ghost" to={`${base}/kitchen`} aria-label="จอครัว">
+                <Icon name="kitchen" /><span className="desktop-text">จอครัว</span>
+              </Link>
+            )}
             <Button kind="ghost" icon="logout" aria-label="ออกจากระบบ" title={me.name} onClick={logout}><span className="desktop-text">ออกจากระบบ</span></Button>
           </div>
         </div>
+        <ShopStrip me={me} info={info} app="admin" />
         {error && <div className="offline" role="alert">เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กำลังลองใหม่...</div>}
         <AlertBar
           requests={requests}
@@ -71,7 +81,10 @@ function Layout({ me, logout, expired }) {
         />
       </header>
       <main className="admin-main">
-        {pages.includes(shown) ? <Outlet context={{ me, tables, requests, reload, acknowledge, openBill: setBillFor }} /> : <Navigate to={pages[0]} replace />}
+        {/* The server refuses changes as well. The sales only show things, and their period can be chosen. */}
+        <fieldset className="look-only" disabled={lookOnly && !shown.startsWith(`${base}/admin/sales`)}>
+          {pages.includes(shown) ? <Outlet context={{ me, base, tables, requests, reload, acknowledge, openBill: setBillFor }} /> : <Navigate to={pages[0]} replace />}
+        </fieldset>
       </main>
       {billFor && <BillModal table={billFor} onClose={() => setBillFor(null)} onPaid={() => { setBillFor(null); reload(); }} />}
       <ScrollRestoration getKey={visit} />

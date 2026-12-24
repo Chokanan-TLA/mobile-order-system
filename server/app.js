@@ -9,9 +9,9 @@ import {
 } from './billing.js';
 import { billById, searchBills, voidBill } from './bills.js';
 import { deleteUnusedImages, imageById, saveImage } from './images.js';
-import { FIRST_SHOP } from './schema.js';
 import { billWithPayment, loadSettings, saveSettings, settingPicture } from './settings.js';
-import { allow } from './staff.js';
+import * as platform from './platform.js';
+import { allow, allowPlatform } from './staff.js';
 import { isWhole, itemErrors } from '../shared/menuItem.js';
 import { parseMoney, sumMoney } from '../shared/money.js';
 
@@ -27,7 +27,7 @@ const api = express.Router();
 // ---------- which shop ----------
 // Every answer below is made by a function that gets `db`, the database as one
 // shop sees it (inShop in db.js), and returns what to send. Customers are in the
-// shop of the QR code they scanned, staff in the one they signed in to.
+// shop of the QR code they scanned, staff in one they work in (see staff.js).
 const send = async (res, shopId, answer) => res.json(await inShop(shopId, answer));
 
 // For staff with this right only (see staff.js), so that no address can go
@@ -38,8 +38,11 @@ const forStaff = (permission, answer) => [
 const can = (req, permission) => req.staff.can.includes(permission);
 
 async function tableByToken(token) {
-  const { rows: [t] } = await query('SELECT * FROM tables WHERE token = $1', [String(token ?? '')]);
+  const { rows: [t] } = await query(
+    'SELECT t.*, shops.status AS shop_status FROM tables t JOIN shops ON shops.id = t.shop_id WHERE t.token = $1', [String(token ?? '')]);
   if (!t?.active) throw httpError(404, 'ไม่พบโต๊ะนี้ หรือโต๊ะปิดใช้งาน');
+  // 423 (locked) and nothing else means this: the page then says it politely.
+  if (t.shop_status === 'suspended') throw httpError(423, 'ร้านนี้ปิดรับออเดอร์ผ่านหน้านี้ชั่วคราว กรุณาสั่งกับพนักงานของร้าน');
   return t;
 }
 
@@ -88,25 +91,17 @@ api.get('/tables/:token/menu', live, forTable(menuOf));
 
 // Sends a picture that is kept in the settings. Its address changes with the
 // picture (?v=), so browsers may keep it for good.
-const picture = (key, shopOf) => async (req, res) => {
-  const shopId = shopOf(req);
+const picture = (key) => async (req, res) => {
+  const shopId = Number(req.params.shop);
   if (!isWhole(shopId) || shopId < 1) throw httpError(404, 'ไม่พบรูปนี้');
   const { mime, data } = await inShop(shopId, (db) => settingPicture(db, key));
   res.set({ 'Cache-Control': req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
   res.type(mime).send(data);
 };
-const inAddress = (req) => Number(req.params.shop);
-api.get('/shops/:shop/logo', picture('shop_logo', inAddress));
+api.get('/shops/:shop/logo', picture('shop_logo'));
 // The shop's uploaded PromptPay QR picture (shown on bills when it cannot be
 // turned into a QR with the amount).
-api.get('/shops/:shop/qr-image', picture('payment_qr_image', inAddress));
-
-// The same for pages that were opened before addresses said which shop. They can
-// only be from the first shop. To be removed before a second one opens.
-const firstShop = () => FIRST_SHOP;
-api.get('/menu', live, (_req, res) => send(res, FIRST_SHOP, menuOf));
-api.get('/shop/logo', picture('shop_logo', firstShop));
-api.get('/payment/qr-image', picture('payment_qr_image', firstShop));
+api.get('/shops/:shop/qr-image', picture('payment_qr_image'));
 
 // Pictures never change (a new picture gets a new address), so browsers and
 // Vercel's cache may keep them for good.
@@ -513,7 +508,18 @@ admin.delete('/devices/:id', allow('staff'), account(accounts.removeDevice));
 admin.post('/shared-pin/close', allow('managers'), account(accounts.closeSharedPin));
 api.post('/staff/password', allow('kitchen'), account(accounts.changePassword));
 
+// ---------- the platform: all shops ----------
+const shops = express.Router();
+shops.get('/', allowPlatform, account(platform.overview));
+shops.post('/shops', allowPlatform, account(platform.openShop));
+shops.put('/shops/:id/slug', allowPlatform, account(platform.renameShop));
+shops.put('/shops/:id/status', allowPlatform, account(platform.setStatus));
+shops.post('/shops/:id/link', allowPlatform, account(platform.linkForOwner));
+shops.post('/shops/:id/view', allowPlatform, account(platform.viewShop));
+shops.post('/claim', account(platform.claim));
+
 api.use('/admin', admin);
+api.use('/platform', shops);
 api.use(() => {
   throw httpError(404, 'Not found');
 });
@@ -528,5 +534,5 @@ app.use((err, _req, res, _next) => {
 });
 
 // For the test that tries every address across shops (shops.test.js).
-export const routers = { '': api, '/admin': admin };
+export const routers = { '': api, '/admin': admin, '/platform': shops };
 export default app;

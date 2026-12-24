@@ -78,7 +78,7 @@ export async function query(text, params = []) {
   return db.query(text, params);
 }
 
-// Runs fn(db) in one transaction that sees every shop. Only for accounts.js.
+// Runs fn(db) in one transaction that sees every shop. Only for accounts.js and platform.js.
 export const transaction = async (fn) => (await getDb()).tx(fn);
 
 // Runs fn(db) for one shop, in one transaction: everything it does with `db` is

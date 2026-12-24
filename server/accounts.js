@@ -8,23 +8,21 @@ import { httpError } from './pricing.js';
 import { FIRST_SHOP } from './schema.js';
 import { hashOf, matches, newPin, newSecret, sameSecret, slowHash } from './secrets.js';
 import { loadSettings } from './settings.js';
-import { hoursOf, isSharedPin, refuse, whoIs } from './staff.js';
+import { askedShop, hoursOf, isSharedPin, refuse, WITH_PASSWORD, whoIs } from './staff.js';
 import { addressOf, countTry, forgetTries } from './tries.js';
 import { emailError, passwordError } from '../shared/password.js';
 
 const LINK_HOURS = 24;
-// Who signs in with an email address and a password. The others have a PIN.
-const WITH_PASSWORD = ['owner', 'manager'];
 const WITH_PIN = ['cashier', 'kitchen'];
 
-const text = (value, longest) => String(value ?? '').trim().slice(0, longest);
+export const text = (value, longest) => String(value ?? '').trim().slice(0, longest);
 
-function nameOf(body) {
+export function nameOf(body) {
   const name = text(body?.name, 60);
   if (!name) throw httpError(400, 'กรุณาใส่ชื่อ');
   return name;
 }
-function emailOf(body) {
+export function emailOf(body) {
   const email = text(body?.email, 200).toLowerCase();
   if (emailError(email)) throw httpError(400, emailError(email));
   return email;
@@ -35,7 +33,7 @@ function newPassword(password) {
   return slowHash(password);
 }
 
-const note = (db, shopId, userId, action, detail = {}) =>
+export const note = (db, shopId, userId, action, detail = {}) =>
   db.query('INSERT INTO audit_logs (shop_id, user_id, action, detail) VALUES ($1, $2, $3, $4)', [shopId, userId, action, JSON.stringify(detail)]);
 
 // ---------- signed in ----------
@@ -63,28 +61,52 @@ async function deviceOf(req) {
 
 const hasOwner = async (db, shopId) =>
   (await db.query(`SELECT 1 FROM shop_members WHERE shop_id = $1 AND role = 'owner' LIMIT 1`, [shopId])).rows.length > 0;
-const setupCode = () => (process.env.OWNER_SETUP_CODE ?? '').trim();
-const canSetUp = async () => setupCode().length >= 12 && !(await hasOwner({ query }, FIRST_SHOP));
+export const setupCode = () => (process.env.OWNER_SETUP_CODE ?? '').trim();
+export const codeIsSet = () => setupCode().length >= 12;
+const canSetUp = async () => codeIsSet() && !(await hasOwner({ query }, FIRST_SHOP));
 
-// What the sign-in page needs to know, also before anybody signed in.
+// What a staff page needs to know, also before anybody signed in: who it is, what
+// they may do in the shop the page is about, and the ways to sign in.
 export async function sessionInfo(req) {
-  const [who, device] = await Promise.all([whoIs(req), deviceOf(req)]);
-  const [{ rows: [shop] }, setup] = await Promise.all([
-    query('SELECT shared_pin_closed_at IS NULL AS shared_pin FROM shops WHERE id = $1', [FIRST_SHOP]), canSetUp()]);
+  const slug = askedShop(req);
+  const [who, device, asked] = await Promise.all([whoIs(req), deviceOf(req), shopOf(slug)]);
+  const atFirst = !slug || asked?.id === FIRST_SHOP;
+  const here = device && (!slug || device.shop_id === asked?.id) ? device : null;
   return {
-    user: who && { id: who.userId, name: who.name, email: who.email, role: who.role, can: who.can },
+    user: who && {
+      id: who.userId, name: who.name, email: who.email, role: who.role, can: who.can,
+      read_only: who.readOnly, viewing: who.viewing, platform: who.platform,
+    },
+    // null when there is no such shop, or this person has no business there.
+    shop: who && (who.role || who.viewing) ? { slug: who.slug, name: await shopName(who.shopId), suspended: who.suspended } : null,
+    home: who && who.homeSlug,
+    shops: who?.userId ? await shopsOf(who.userId) : [],
+    unknown_shop: Boolean(slug && !asked),
     // Only a device of the shop shows who works there.
-    device: device && {
-      name: device.name,
-      shop_name: (await inShop(device.shop_id, loadSettings)).shop_name,
+    device: here && {
+      name: here.name,
+      shop_name: await shopName(here.shop_id),
       people: (await query(
         `SELECT u.id, u.name, m.role FROM shop_members m JOIN users u ON u.id = m.user_id
-         WHERE m.shop_id = $1 AND m.role = ANY($2::text[]) ORDER BY u.name, u.id`, [device.shop_id, WITH_PIN])).rows,
+         WHERE m.shop_id = $1 AND m.role = ANY($2::text[]) ORDER BY u.name, u.id`, [here.shop_id, WITH_PIN])).rows,
     },
-    shared_pin: shop.shared_pin,
-    setup,
+    shared_pin: atFirst && (await query('SELECT shared_pin_closed_at IS NULL AS open FROM shops WHERE id = $1', [FIRST_SHOP])).rows[0].open,
+    setup: atFirst && await canSetUp(),
+    // Whether they can make themselves the platform admin (claim in platform.js).
+    claim: Boolean(who?.userId) && codeIsSet() && await mayClaim({ query }, who.userId),
   };
 }
+export const mayClaim = async (db, userId) => (await db.query(
+  `SELECT 1 FROM shop_members WHERE shop_id = $1 AND user_id = $2 AND role = 'owner' AND NOT EXISTS (SELECT 1 FROM users WHERE is_platform_admin)`,
+  [FIRST_SHOP, userId])).rows.length > 0;
+const shopOf = async (slug) => (slug ? (await query('SELECT id FROM shops WHERE slug = $1', [slug])).rows[0] : null);
+const shopName = async (shopId) => (await inShop(shopId, loadSettings)).shop_name;
+
+// The shops that somebody can go to with one password.
+const shopsOf = async (userId) => (await query(
+  `SELECT shops.slug, COALESCE(name.value->>'name', '') AS name FROM shop_members m JOIN shops ON shops.id = m.shop_id
+     LEFT JOIN settings name ON name.shop_id = shops.id AND name.key = 'shop'
+   WHERE m.user_id = $1 AND m.role = ANY($2::text[]) ORDER BY shops.id`, [userId, WITH_PASSWORD])).rows;
 
 // ---------- signing in ----------
 const WRONG_PASSWORD = 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
@@ -96,8 +118,8 @@ export async function signInWithPassword(req, res) {
   await countTry({ [`from:${from}`]: 100 });
   const right = await countTry({ [`email:${email}:${from}`]: 5, [`email:${email}`]: 50 });
   const { rows: [user] } = await query(
-    `SELECT u.id, u.password_hash, m.shop_id FROM users u JOIN shop_members m ON m.user_id = u.id
-     WHERE lower(u.email) = $1 AND m.role = ANY($2::text[]) ORDER BY m.shop_id LIMIT 1`, [email, WITH_PASSWORD]);
+    `SELECT u.id, u.password_hash, m.shop_id FROM users u JOIN shop_members m ON m.user_id = u.id JOIN shops ON shops.id = m.shop_id
+     WHERE lower(u.email) = $1 AND m.role = ANY($2::text[]) ORDER BY shops.slug = $3 DESC NULLS LAST, m.shop_id LIMIT 1`, [email, WITH_PASSWORD, askedShop(req)]);
   if (!(await matches(text(req.body?.password, 1000), user?.password_hash))) throw httpError(401, WRONG_PASSWORD);
   await right();
   // On a device of the shop it ends with the working day, like for the others.
@@ -150,15 +172,15 @@ export async function setUpOwner(req, res) {
 }
 
 // ---------- links to choose a password ----------
-async function newLink(db, shopId, userId) {
+export async function newLink(db, shopId, userId, hours = LINK_HOURS) {
   const token = newSecret();
   await db.query('DELETE FROM password_links WHERE expires_at < now() OR (shop_id = $1 AND user_id = $2)', [shopId, userId]);
   await db.query(`INSERT INTO password_links (id, shop_id, user_id, expires_at) VALUES ($1, $2, $3, now() + $4 * INTERVAL '1 hour')`,
-    [hashOf(token), shopId, userId, LINK_HOURS]);
+    [hashOf(token), shopId, userId, hours]);
   return token;
 }
 
-const DEAD_LINK = 'ลิงก์นี้หมดอายุหรือถูกใช้ไปแล้ว ขอลิงก์ใหม่จากเจ้าของร้าน';
+const DEAD_LINK = 'ลิงก์นี้หมดอายุหรือถูกใช้ไปแล้ว ขอลิงก์ใหม่จากคนที่ส่งลิงก์นี้ให้';
 
 export async function linkInfo(req) {
   const { rows: [person] } = await query(
@@ -177,6 +199,7 @@ export async function usePasswordLink(req, res) {
     if (!l) throw httpError(404, DEAD_LINK);
     await db.query('UPDATE users SET password_hash = $2 WHERE id = $1', [l.user_id, hash]);
     await db.query('DELETE FROM sessions WHERE user_id = $1', [l.user_id]);
+    await db.query('DELETE FROM password_links WHERE user_id = $1', [l.user_id]); // from another shop
     await note(db, l.shop_id, l.user_id, 'password.set_with_link');
     return l;
   });
@@ -200,7 +223,7 @@ export async function changePassword(req) {
 }
 
 // ---------- the people of a shop ----------
-const lockShop = (db, shopId) => db.query('SELECT 1 FROM shops WHERE id = $1 FOR UPDATE', [shopId]);
+export const lockShop = (db, shopId) => db.query('SELECT 1 FROM shops WHERE id = $1 FOR UPDATE', [shopId]);
 
 // Changes to people happen one at a time per shop. Somebody who was removed a
 // moment ago must not get another change in, so this looks again.
@@ -228,7 +251,7 @@ async function memberById(db, req) {
 
 // Returns the id. Somebody who worked here before comes back as the same person,
 // but the old password is gone.
-async function addPerson(db, { shopId, name, email = null, role, pinHash = null }) {
+export async function addPerson(db, { shopId, name, email = null, role, pinHash = null }) {
   let user;
   if (email) {
     ({ rows: [user] } = await db.query(
@@ -297,8 +320,10 @@ export async function renewSecret(req) {
 
 // Nobody can remove themselves, so a shop always keeps an owner.
 export const removeStaff = (req) => changePeople(req, async (db, shopId) => {
-  const { id, name, role } = await memberById(db, req);
+  const { id, name, role, is_platform_admin: platform } = await memberById(db, req);
   if (id === req.staff.userId) throw httpError(409, 'ลบบัญชีของตัวเองไม่ได้ ให้เจ้าของร้านคนอื่นลบให้');
+  // Without a shop they could not sign in any more, and nobody else opens shops.
+  if (platform) throw httpError(409, 'คนนี้เป็นแอดมินกลาง ลบออกจากร้านไม่ได้');
   // Their sessions and links go with it.
   await db.query('DELETE FROM shop_members WHERE shop_id = $1 AND user_id = $2', [shopId, id]);
   await note(db, shopId, req.staff.userId, 'staff.removed', { user_id: id, name, role });
@@ -317,8 +342,8 @@ export async function bindDevice(req, res) {
     const { rows: [device] } = await db.query('INSERT INTO devices (shop_id, name, token_hash, created_by) VALUES ($1, $2, $3, $4) RETURNING id',
       [shopId, name, hashOf(secret), req.staff.userId]);
     // From now on whoever does this here is signed out at the end of the day too.
-    await db.query(`UPDATE sessions SET device_id = $2, expires_at = now() + $3 * INTERVAL '1 hour' WHERE id = $1`,
-      [hashOf(cookieOf(req, SESSION)), device.id, hoursOf(device.id)]);
+    await db.query(`UPDATE sessions SET shop_id = $4, device_id = $2, expires_at = now() + $3 * INTERVAL '1 hour' WHERE id = $1`,
+      [hashOf(cookieOf(req, SESSION)), device.id, hoursOf(device.id), shopId]);
     await note(db, shopId, req.staff.userId, 'device.bound', { device_id: device.id, name });
   });
   setCookie(res, DEVICE, secret);
