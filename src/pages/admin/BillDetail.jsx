@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, baht, billNumber, printLater } from '../../api.js';
+import Button from '../../components/Button.jsx';
 import { alertDialog } from '../../components/Dialog.jsx';
 import Modal from '../../components/Modal.jsx';
 import Receipt from '../../components/Receipt.jsx';
@@ -11,11 +12,11 @@ export default function BillDetail({ bill, onClose, onVoided }) {
   const [voiding, setVoiding] = useState(false);
   return (
     <Modal
-      className="receipt-wrap" title={`บิล ${billNumber(bill.id)}`} onClose={onClose}
+      title={`บิล ${billNumber(bill.id)}`} onClose={onClose}
       footer={(
         <>
-          {!bill.voided_at && <button type="button" className="btn ghost danger" onClick={() => setVoiding(true)}>ยกเลิกบิล</button>}
-          <button type="button" className="btn primary" onClick={() => printLater('print-bill')}>พิมพ์ซ้ำ</button>
+          {!bill.voided_at && <Button kind="ghost" onClick={() => setVoiding(true)}>ยกเลิกบิล</Button>}
+          <Button kind="primary" icon="print" onClick={() => printLater('print-bill')}>พิมพ์ซ้ำ</Button>
         </>
       )}
     >
@@ -44,11 +45,11 @@ function VoidDialog({ bill, onClose, onVoided }) {
 
   return (
     <Modal
-      className="dialog" backdropClass="no-print" title={`ยกเลิกบิล ${billNumber(bill.id)}?`} onClose={onClose} onSubmit={save}
+      size="sm" backdropClass="no-print" title={`ยกเลิกบิล ${billNumber(bill.id)}?`} onClose={onClose} onSubmit={save}
       footer={(
         <>
-          <button type="button" className="btn ghost" onClick={onClose}>ไม่ยกเลิก</button>
-          <button className="btn danger-solid" disabled={!reason.trim() || saving}>{saving ? 'กำลังบันทึก...' : 'ยืนยันยกเลิกบิล'}</button>
+          <Button data-autofocus onClick={onClose}>ไม่ยกเลิก</Button>
+          <Button kind="danger" type="submit" disabled={!reason.trim()} loading={saving}>ยืนยันยกเลิกบิล</Button>
         </>
       )}
     >
@@ -59,7 +60,7 @@ function VoidDialog({ bill, onClose, onVoided }) {
         <span>เหตุผลที่ยกเลิก</span>
         <input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
       </label>
-      <div className="filter-chips" role="group" aria-label="เหตุผลที่ใช้บ่อย">
+      <div className="chips" role="group" aria-label="เหตุผลที่ใช้บ่อย">
         {REASONS.map((r) => <button key={r} type="button" aria-pressed={reason === r} onClick={() => setReason(r)}>{r}</button>)}
       </div>
       {bill.kitchen_count > 0 && (

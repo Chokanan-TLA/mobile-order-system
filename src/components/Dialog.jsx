@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFormErrors } from '../useFormErrors.jsx';
+import Button from './Button.jsx';
 import Modal from './Modal.jsx';
 
 // In-page replacements for window.confirm / alert / prompt. The browser's own
@@ -52,7 +53,7 @@ function DialogBox({ dialog, close }) {
 
   return (
     <Modal
-      className="dialog"
+      size="sm"
       backdropClass="no-print"
       title={title}
       onClose={cancel}
@@ -60,10 +61,10 @@ function DialogBox({ dialog, close }) {
       footer={(
         <>
           {/* Pressing Enter by mistake must not delete anything. */}
-          {kind !== 'alert' && <button type="button" className="btn ghost" data-autofocus={danger} onClick={cancel}>{cancelText}</button>}
-          <button className={`btn ${danger ? 'danger-solid' : 'primary'}`} data-autofocus={kind === 'prompt' || danger ? undefined : true}>
+          {kind !== 'alert' && <Button data-autofocus={danger} onClick={cancel}>{cancelText}</Button>}
+          <Button kind={danger ? 'danger' : 'primary'} type="submit" data-autofocus={kind === 'prompt' || danger ? undefined : true}>
             {okText ?? (kind === 'alert' ? 'ตกลง' : 'ยืนยัน')}
-          </button>
+          </Button>
         </>
       )}
     >

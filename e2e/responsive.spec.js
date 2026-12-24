@@ -1,4 +1,4 @@
-import { api, callStaff, emptyRestaurant, expect, newTable, openAdmin, openTab, order, pageOverflow, pay, setStatus, smallTargets, test } from './helpers.js';
+import { api, callStaff, emptyRestaurant, expect, newTable, offStandard, openAdmin, openTab, order, pageOverflow, pay, setStatus, smallTargets, test } from './helpers.js';
 
 const SIZES = [[360, 740], [375, 812], [768, 1024], [1024, 768], [1440, 900]];
 // The staff pages, and something on each that is there once it is loaded.
@@ -30,6 +30,7 @@ for (const [width, height] of SIZES) {
     const check = async (page, where) => {
       expect(await pageOverflow(page), `sideways scroll: ${where}`).toBe(0);
       expect(await smallTargets(page), `small buttons: ${where}`).toEqual([]);
+      expect(await offStandard(page), `not the standard: ${where}`).toEqual([]);
     };
 
     test('no page scrolls sideways and everything to press is at least 44px high', async ({ page }) => {
@@ -38,9 +39,6 @@ for (const [width, height] of SIZES) {
         await expect(page.locator(content).first()).toBeVisible();
         await check(page, path);
       }
-      await page.goto(`/t/${table.token}`);
-      await expect(page.getByText('ข้าวกะเพรา')).toBeVisible();
-      await check(page, 'customer');
     });
 
     test('neither do the windows over a page', async ({ page }) => {
@@ -54,6 +52,8 @@ for (const [width, height] of SIZES) {
       await page.getByRole('region', { name: 'แจ้งเตือน' }).getByRole('button', { name: 'เช็คบิล' }).click();
       await expect(page.locator('.receipt')).toBeVisible();
       await check(page, 'bill');
+      await page.getByRole('radio', { name: 'เงินสด' }).check();
+      await check(page, 'bill, way to pay chosen');
       await page.getByRole('button', { name: 'รับเงินสด' }).click();
       await page.getByRole('button', { name: '+1,000' }).click();
       await check(page, 'cash');
@@ -63,6 +63,23 @@ for (const [width, height] of SIZES) {
       await check(page, 'bill from the history');
       await page.getByRole('button', { name: 'ยกเลิกบิล' }).click();
       await check(page, 'cancelling a bill');
+    });
+
+    test('nor does what a customer sees', async ({ page }) => {
+      await page.goto(`/t/${table.token}`);
+      await page.getByRole('button', { name: /ข้าวกะเพรา/ }).click();
+      await check(page, 'options of a dish');
+      await page.getByRole('dialog').getByRole('button', { name: /เพิ่มลงตะกร้า/ }).click();
+      await check(page, 'menu, with the cart button');
+      await page.getByRole('button', { name: /ดูตะกร้า/ }).click();
+      await check(page, 'cart');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: /ออเดอร์ของฉัน/ }).click();
+      await expect(page.locator('.order-card').first()).toBeVisible();
+      await check(page, 'my orders');
+      await page.getByRole('button', { name: /เช็คบิล/ }).click();
+      await expect(page.locator('.bill-lines')).toBeVisible();
+      await check(page, 'bill of the customer');
     });
   });
 }

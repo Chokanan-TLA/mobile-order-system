@@ -9,15 +9,18 @@ export function loadImage(file) {
   });
 }
 
-// The picture on a white canvas whose longer side is at most `maxSide` pixels.
-export function drawScaled(img, maxSide) {
+// The picture on a canvas whose longer side is at most `maxSide` pixels. What is
+// transparent becomes white, unless `background` is null.
+export function drawScaled(img, maxSide, background = '#fff') {
   const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(img.naturalWidth * scale);
   canvas.height = Math.round(img.naturalHeight * scale);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return { canvas, ctx };
 }
@@ -27,4 +30,9 @@ export function drawScaled(img, maxSide) {
 export async function shrinkPhoto(file) {
   const { canvas } = drawScaled(await loadImage(file), 1000);
   return canvas.toDataURL('image/jpeg', 0.82);
+}
+
+// The shop's logo, small enough for the top of the customer's page.
+export async function shrinkLogo(file) {
+  return drawScaled(await loadImage(file), 256, null).canvas.toDataURL('image/png');
 }

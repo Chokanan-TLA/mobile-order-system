@@ -5,13 +5,31 @@ const openBill = async (page, table) => {
   await page.getByRole('article', { name: table.name, exact: true }).getByRole('button', { name: 'เช็คบิล' }).click();
   return page.getByRole('dialog', { name: `เช็คบิล · ${table.name}` });
 };
+// How the customer pays, then the button that says what it is going to do.
+const payBy = async (bill, method, action) => {
+  await bill.getByRole('radio', { name: method }).check();
+  await bill.getByRole('button', { name: action }).click();
+};
 const today = async (request) => (await api(request, 'GET', '/admin/reports/sales')).quick.today;
+
+test('how the customer pays is chosen first, then one button confirms it', async ({ page, request }) => {
+  const table = await newTable(request, 'โต๊ะโอน');
+  await order(request, table, 'ผัดไทย'); // 70
+  const bill = await openBill(page, table);
+  await expect(bill.getByRole('button', { name: 'เลือกวิธีชำระเงินก่อน' })).toBeDisabled();
+  await bill.getByRole('radio', { name: 'เงินสด' }).check();
+  await expect(bill.getByRole('button', { name: 'รับเงินสด ฿70' })).toBeEnabled(); // changed their mind
+  await payBy(bill, 'พร้อมเพย์ / โอน', 'ยืนยันรับโอน ฿70');
+  await expect(page.getByRole('dialog', { name: 'รับชำระแล้ว' })).toContainText('พร้อมเพย์ / โอน');
+  const { bills: [saved] } = await api(request, 'GET', '/admin/bills');
+  expect(saved).toMatchObject({ table_name: table.name, total: 70, payment_method: 'promptpay' });
+});
 
 test('cash: the change is worked out, and too little money cannot be confirmed', async ({ page, request }) => {
   const table = await newTable(request, 'โต๊ะเงินสด');
   await order(request, table, 'ผัดไทย', 5); // 350
   const bill = await openBill(page, table);
-  await bill.getByRole('button', { name: 'รับเงินสด' }).click();
+  await payBy(bill, 'เงินสด', 'รับเงินสด');
 
   const cash = page.getByRole('dialog', { name: 'รับเงินสด' });
   const received = cash.getByLabel('รับเงินมา (บาท)');
@@ -50,7 +68,7 @@ test('a bill that changed while taking cash is shown again before it is paid', a
   const bill = await openBill(page, table);
   await expect(bill).toContainText('รวมทั้งหมด฿30');
   await order(request, table, 'น้ำเปล่า', 1);
-  await bill.getByRole('button', { name: 'รับเงินสด' }).click();
+  await payBy(bill, 'เงินสด', 'รับเงินสด');
   await page.getByRole('button', { name: 'พอดี' }).click();
   await page.getByRole('button', { name: 'ยืนยันรับเงิน' }).click();
   await page.getByRole('dialog', { name: 'แจ้งเตือน' }).getByRole('button', { name: 'ตกลง' }).click();

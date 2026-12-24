@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
 import { useLoad } from '../../useLoad.js';
+import Button from '../../components/Button.jsx';
 import { alertDialog, confirmDialog } from '../../components/Dialog.jsx';
 import Loading from '../../components/Loading.jsx';
+import Skeleton from '../../components/Skeleton.jsx';
 import { toast } from '../../components/Toast.jsx';
 import { useFormErrors } from '../../useFormErrors.jsx';
 
@@ -12,9 +14,10 @@ const taken = (category) => `มีหมวดหมู่ "${category.name}" �
 export default function CategoriesPage() {
   const { data: categories, error, reload } = useLoad('/admin/categories');
   const [name, setName] = useState('');
+  const [adding, setAdding] = useState(false);
   const twin = sameName(categories ?? [], name);
   const errors = useFormErrors(!name.trim() ? { name: 'ใส่ชื่อหมวดหมู่' } : twin ? { name: taken(twin) } : {});
-  if (!categories) return <Loading error={error} onRetry={reload} />;
+  if (!categories) return <><h2>หมวดหมู่</h2><Loading error={error} onRetry={reload}><Skeleton className="item-list" count={5} height={62} /></Loading></>;
 
   // Returns whether it was saved.
   const send = async (path, options, done) => {
@@ -34,7 +37,9 @@ export default function CategoriesPage() {
   const add = async (e) => {
     e.preventDefault();
     if (!errors.check(e)) return;
+    setAdding(true);
     if (await send('', { method: 'POST', body: { name } }, `เพิ่มหมวดหมู่ "${name.trim()}" แล้ว`)) setName('');
+    setAdding(false);
   };
   // Leaving a field saves it. What cannot be used goes back to what it was.
   const rename = async (c, input) => {
@@ -67,11 +72,11 @@ export default function CategoriesPage() {
       <h2>หมวดหมู่</h2>
       <form className="add-form" noValidate onSubmit={add}>
         <input aria-label="ชื่อหมวดหมู่ใหม่" placeholder="ชื่อหมวดหมู่ใหม่" value={name} {...errors.input('name')} onChange={(e) => setName(e.target.value)} />
-        <button className="btn primary">เพิ่ม</button>
+        <Button kind="primary" type="submit" icon="plus" loading={adding}>เพิ่ม</Button>
         {errors.message('name')}
       </form>
       {/* Rows like a table on wide screens, cards on phones. */}
-      <div className="cat-list">
+      <div className="card cat-list">
         <div className="cat-head"><span>ลำดับ</span><span>ชื่อ</span></div>
         {categories.map((c) => (
           <div key={c.id} className="cat-row">
@@ -80,7 +85,7 @@ export default function CategoriesPage() {
               <input inputMode="numeric" defaultValue={c.sort_order} onKeyDown={saveOnEnter} onBlur={(e) => move(c, e.target)} />
             </label>
             <input className="cat-name" aria-label="ชื่อหมวดหมู่" defaultValue={c.name} onKeyDown={saveOnEnter} onBlur={(e) => rename(c, e.target)} />
-            <button className="btn ghost small danger" onClick={() => remove(c)}>ลบ</button>
+            <Button kind="ghost" icon="trash" className="small" onClick={() => remove(c)}>ลบ</Button>
           </div>
         ))}
       </div>

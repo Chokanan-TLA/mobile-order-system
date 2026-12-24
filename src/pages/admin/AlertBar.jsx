@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { baht, timeAgo } from '../../api.js';
 import { useNow } from '../../useNow.js';
+import Button from '../../components/Button.jsx';
+import Icon from '../../components/Icon.jsx';
 
 const quantity = (order) => order.items.reduce((sum, i) => sum + i.qty, 0);
 
@@ -15,10 +17,10 @@ export default function AlertBar({ requests, orders, onBill, onAcknowledge }) {
     id: `call-${r.id}`, type, icon, text, at: r.created_at, table: r.table_name, tableId: r.table_id, seen: { requests: [r] },
   }));
   const alerts = [
-    ...callAlerts('bill', '🧾', 'ขอเช็คบิล'),
-    ...callAlerts('waiter', '🔔', 'เรียกพนักงาน'),
+    ...callAlerts('bill', 'bill', 'ขอเช็คบิล'),
+    ...callAlerts('waiter', 'bell', 'เรียกพนักงาน'),
     ...orders.map((o) => ({
-      id: `order-${o.id}`, type: 'order', icon: '🍽️', text: `สั่งใหม่ ${quantity(o)} รายการ ${baht(o.total)}`, at: o.created_at, table: o.table_name, seen: { orders: [o] },
+      id: `order-${o.id}`, type: 'order', icon: 'menu', text: `สั่งใหม่ ${quantity(o)} รายการ ${baht(o.total)}`, at: o.created_at, table: o.table_name, seen: { orders: [o] },
     })),
   ];
   const hidden = alerts.length - 1;
@@ -31,19 +33,18 @@ export default function AlertBar({ requests, orders, onBill, onAcknowledge }) {
           <ul className="plain">
             {(open ? alerts : alerts.slice(0, 1)).map((a) => (
               <li key={a.id} className={`alert alert-${a.type}`}>
-                <span className="grow">
-                  <span aria-hidden="true">{a.icon}</span> <strong>{a.table}</strong> {a.text} <span className="alert-time">{timeAgo(a.at, now)}</span>
-                </span>
-                {a.type === 'bill' && <button className="btn primary small" onClick={() => onBill(a.tableId)}>เช็คบิล</button>}
-                <button className="btn ghost small" onClick={() => onAcknowledge(a.seen)}>รับทราบ</button>
+                <Icon name={a.icon} />
+                <span className="grow"><strong>{a.table}</strong> {a.text} <span className="alert-time">{timeAgo(a.at, now)}</span></span>
+                {a.type === 'bill' && <Button className="small" onClick={() => onBill(a.tableId)}>เช็คบิล</Button>}
+                <Button kind="ghost" className="small" onClick={() => onAcknowledge(a.seen)}>รับทราบ</Button>
               </li>
             ))}
           </ul>
           {hidden > 0 && (
             <div className="alert-more">
-              <button className="btn ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'ย่อแจ้งเตือน' : `ดูอีก ${hidden} รายการ`}</button>
+              <Button className="small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'ย่อแจ้งเตือน' : `ดูอีก ${hidden} รายการ`}</Button>
               {open && orders.length > 1 && (
-                <button className="btn ghost small" onClick={() => onAcknowledge({ orders })}>รับทราบออเดอร์ใหม่ทั้งหมด ({orders.length})</button>
+                <Button kind="ghost" className="small" onClick={() => onAcknowledge({ orders })}>รับทราบออเดอร์ใหม่ทั้งหมด ({orders.length})</Button>
               )}
             </div>
           )}

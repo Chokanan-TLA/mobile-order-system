@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { shrinkPhoto } from '../../image.js';
+import Button from '../../components/Button.jsx';
 
 // The picture of a menu item: a photo from this device, or a link to one.
 // `url` is what is saved now, `upload` a new photo as a data: URL, `errors` the
@@ -29,10 +30,8 @@ export default function PicturePicker({ url, upload, errors, onChange }) {
       <Preview key={upload || url} src={upload || url} />
       <div className="picture-fields">
         <div className="row gap wrap">
-          <button type="button" className="btn ghost" disabled={reading} onClick={() => fileRef.current.click()}>
-            {reading ? 'กำลังย่อรูป...' : upload || url ? 'เปลี่ยนรูปจากเครื่อง' : 'อัปโหลดรูปจากเครื่อง'}
-          </button>
-          {(upload || url) && <button type="button" className="btn ghost danger" onClick={() => { setError(''); onChange({ image_url: '', image_data: undefined }); }}>เอารูปออก</button>}
+          <Button icon="upload" loading={reading} onClick={() => fileRef.current.click()}>{upload || url ? 'เปลี่ยนรูปจากเครื่อง' : 'อัปโหลดรูปจากเครื่อง'}</Button>
+          {(upload || url) && <Button kind="ghost" icon="trash" onClick={() => { setError(''); onChange({ image_url: '', image_data: undefined }); }}>เอารูปออก</Button>}
         </div>
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={pick} />
         {error && <p className="error small" role="alert">{error}</p>}

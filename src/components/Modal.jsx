@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import Icon from './Icon.jsx';
+import Button from './Button.jsx';
 
 const FOCUSABLE =
   'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
@@ -29,8 +29,9 @@ function keepFocusInside(e, box) {
 // keeps the keyboard focus inside and gives it back when it closes. The title
 // and the footer stay in view while the content scrolls.
 // With onSubmit the window is a form. Mark the element that should get the
-// focus first with data-autofocus.
-export default function Modal({ title, onClose, onSubmit, footer, className = '', backdropClass = '', children }) {
+// focus first with data-autofocus. `size`: 'sm' for a short question, 'lg' for
+// a long form, which fills the whole screen of a phone.
+export default function Modal({ title, onClose, onSubmit, footer, size = 'md', className = '', backdropClass = '', children }) {
   const titleId = useId();
   const boxRef = useRef(null);
   const closeRef = useRef(onClose);
@@ -77,7 +78,7 @@ export default function Modal({ title, onClose, onSubmit, footer, className = ''
     >
       <Box
         ref={boxRef}
-        className={`modal ${className}`}
+        className={`modal modal-${size} ${className}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -87,7 +88,7 @@ export default function Modal({ title, onClose, onSubmit, footer, className = ''
       >
         <header className="modal-head no-print">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="icon-btn" aria-label="ปิด" onClick={onClose}><Icon name="close" /></button>
+          <Button kind="ghost" icon="close" className="only-icon" aria-label="ปิด" onClick={onClose} />
         </header>
         <div className="modal-body">{children}</div>
         {footer && <footer className="modal-foot no-print">{footer}</footer>}

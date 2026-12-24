@@ -1,10 +1,76 @@
-import { api, emptyRestaurant, expect, newTable, refresh, test } from './helpers.js';
+import { api, emptyRestaurant, expect, newTable, openAdmin, picture, refresh, test } from './helpers.js';
 
 // Other files may use the same site next.
 test.afterEach(({ request }) => emptyRestaurant(request));
 
 const add = (page) => page.getByRole('dialog').getByRole('button', { name: /เพิ่มลงตะกร้า/ });
 const item = async (request, name) => (await api(request, 'GET', '/menu')).items.find((i) => i.name === name);
+
+test('the header shows the logo and the name of the shop, which is also the title, and the table', async ({ page, request }) => {
+  const table = await newTable(request, 'โต๊ะริมน้ำ');
+  await openAdmin(page, '/admin/settings');
+  await page.getByLabel('ชื่อร้าน (').fill('ครัวบ้านสวน');
+  await page.getByRole('group', { name: 'โลโก้ร้าน' }).locator('input').setInputFiles(await picture(page, 'โลโก้.png', 900, 900));
+  await page.getByRole('button', { name: 'บันทึกการตั้งค่า' }).click();
+  await expect(page.locator('.toast')).toHaveText('บันทึกการตั้งค่าแล้ว');
+
+  await page.goto(`/t/${table.token}`);
+  await expect(page).toHaveTitle('ครัวบ้านสวน');
+  const header = page.locator('.c-header');
+  await expect(header.getByRole('heading')).toHaveText('ครัวบ้านสวน');
+  await expect(header).toContainText('โต๊ะริมน้ำ');
+  await expect.poll(() => header.locator('img').evaluate((img) => img.naturalWidth)).toBe(256); // made smaller
+
+  await api(request, 'PUT', '/admin/settings', { shop_name: '', logo: null });
+  await page.reload();
+  await expect(page).toHaveTitle('สั่งอาหาร');
+  await expect(header.locator('svg')).toBeVisible(); // a shop without a logo
+});
+
+test('the header and the categories stay in view, and the category on the screen is marked', async ({ page, request }) => {
+  const table = await newTable(request, 'โต๊ะเลื่อนดู');
+  await page.setViewportSize({ width: 375, height: 600 });
+  await page.goto(`/t/${table.token}`);
+  const bar = page.getByRole('navigation', { name: 'หมวดหมู่' });
+  const marked = bar.locator('[aria-current]');
+  const heading = (name) => page.getByRole('heading', { name, exact: true });
+  const topOf = async (locator) => (await locator.boundingBox()).y;
+  const bottomOf = async (locator) => (await topOf(locator)) + (await locator.boundingBox()).height;
+  await expect(marked).toHaveText('อาหารจานเดียว');
+
+  // Scrolled by hand, until the next category arrives under the bar.
+  await page.mouse.wheel(0, (await topOf(heading('ก๋วยเตี๋ยว'))) - 150);
+  await expect(marked).toHaveText('ก๋วยเตี๋ยว');
+  expect(await topOf(page.locator('.c-header'))).toBe(0);
+  expect(await topOf(bar)).toBeCloseTo(await bottomOf(page.locator('.c-header')), 1);
+
+  // The last one is marked too, though the page may end before it reaches the bar.
+  const last = bar.getByRole('button').last();
+  await page.mouse.wheel(0, 5000);
+  await expect(marked).toHaveText(await last.textContent());
+
+  // Tapped: the page goes there.
+  await bar.getByRole('button', { name: 'อาหารจานเดียว' }).click();
+  await expect(marked).toHaveText('อาหารจานเดียว');
+  await expect.poll(async () => Math.round((await topOf(heading('อาหารจานเดียว'))) - (await bottomOf(bar)))).toBe(8);
+  await last.click();
+  await expect(marked).toHaveText(await last.textContent());
+});
+
+test('gray shapes hold the place of the menu until it arrives', async ({ page, request }) => {
+  const table = await newTable(request, 'โต๊ะเน็ตช้า');
+  let answer;
+  await page.route('**/api/menu', async (route) => {
+    await new Promise((resolve) => { answer = resolve; });
+    await route.continue();
+  });
+  await page.goto(`/t/${table.token}`);
+  await expect(page.getByRole('status', { name: 'กำลังโหลด' })).toBeVisible();
+  await expect(page.locator('.skeleton.menu-grid > *')).toHaveCount(8);
+  answer();
+  await expect(page.getByRole('button', { name: /ข้าวกะเพรา/ })).toBeVisible();
+  await expect(page.locator('.skeleton')).toHaveCount(0);
+});
 
 test('options open in a window with the add button always in view', async ({ page, request }) => {
   const table = await newTable(request, 'โต๊ะตัวเลือก');
@@ -32,7 +98,11 @@ test('a dish that sold out is marked in the cart and must be removed first', asy
     await add(page).click();
   }
   await api(request, 'PATCH', `/admin/items/${water.id}/available`, { available: false });
-  await page.getByRole('button', { name: /ดูตะกร้า/ }).click();
+  const openCart = page.getByRole('button', { name: /ดูตะกร้า/ });
+  await openCart.click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await openCart.click();
   await expect(page.getByText('หมดแล้ว')).toBeVisible();
   await expect(page.getByRole('button', { name: 'ลบรายการที่สั่งไม่ได้ออกก่อน' })).toBeDisabled();
   await page.getByRole('button', { name: 'ลบ น้ำเปล่า ออกจากตะกร้า' }).click();
