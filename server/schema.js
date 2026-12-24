@@ -1,3 +1,5 @@
+import { addSampleMenu } from './sampleMenu.js';
+
 // The tables as first released. Every statement is safe to run again, so this
 // also works on databases created before the migrations list below existed.
 const BASE = [
@@ -80,6 +82,30 @@ const BASE = [
   )`,
 ];
 
+// ---------- several shops (005 and 006) ----------
+// Everything that was saved before there were shops belongs to this one.
+const FIRST_SHOP = 1;
+
+// images too: a picture that no menu item uses any more is deleted, and a shop
+// must never delete one of another shop.
+const SHOP_TABLES = ['categories', 'menu_items', 'tables', 'orders', 'order_items', 'service_requests', 'bills', 'settings', 'images'];
+
+// Counts the rows of a table per shop, 1, 2, 3 ..., for the number that people
+// see. The database does it itself, in the transaction that saves the row: no
+// number is given out twice or lost, and the version before gets them as well.
+// Rows from before that keep the number they were known by, their id.
+const countPerShop = (table, column, last) => [
+  `ALTER TABLE ${table} ADD COLUMN ${column} INTEGER`,
+  `UPDATE ${table} SET ${column} = id`,
+  `UPDATE shops SET ${last} = (SELECT COALESCE(MAX(${column}), 0) FROM ${table})`,
+  `CREATE UNIQUE INDEX ${table}_no_idx ON ${table}(shop_id, ${column})`,
+  `CREATE FUNCTION next_${column}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    UPDATE shops SET ${last} = ${last} + 1 WHERE id = NEW.shop_id RETURNING ${last} INTO NEW.${column};
+    RETURN NEW;
+  END $$`,
+  `CREATE TRIGGER ${table}_no BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION next_${column}()`,
+];
+
 // Changes to the database, each applied once and in order, on the first request
 // to a new version. The version before must keep working after them (pages that
 // are still open, going back to it): add columns and tables, never rename or
@@ -125,9 +151,95 @@ export const MIGRATIONS = [
       'ALTER TABLE bills ALTER COLUMN total TYPE DOUBLE PRECISION',
     ],
   },
+  {
+    id: '005-shops',
+    sql: [
+      // slug: its name in addresses. status: 'active' | 'suspended'.
+      // last_order_no, last_bill_no: the last numbers it gave out.
+      `CREATE TABLE shops (
+        id SERIAL PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'active',
+        last_order_no INTEGER NOT NULL DEFAULT 0,
+        last_bill_no INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `INSERT INTO shops (slug) VALUES ('main')`,
+      // The default fills the rows that are there, and those that the version
+      // before adds. It has to go before a second shop opens: a row that was
+      // saved without its shop would end up in the first one.
+      ...SHOP_TABLES.map((table) => `ALTER TABLE ${table} ADD COLUMN shop_id INTEGER DEFAULT ${FIRST_SHOP} REFERENCES shops(id)`),
+      ...countPerShop('orders', 'order_no', 'last_order_no'),
+      ...countPerShop('bills', 'bill_no', 'last_bill_no'),
+      // Will be the primary key once no version saves settings by key alone.
+      'CREATE UNIQUE INDEX settings_shop_key_idx ON settings(shop_id, key)',
+
+      // People and what they may do, for signing in with an account of one's
+      // own instead of the shared PIN. Nothing uses these three yet.
+      `CREATE TABLE users (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT,
+        password_hash TEXT,
+        is_platform_admin BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      'CREATE UNIQUE INDEX users_email_idx ON users(lower(email))',
+      `CREATE TABLE shop_members (
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        role TEXT NOT NULL CHECK (role IN ('owner', 'manager', 'cashier', 'kitchen')),
+        pin_hash TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (shop_id, user_id)
+      )`,
+      // Who did what. shop_id NULL = something on the platform, not in one shop.
+      `CREATE TABLE audit_logs (
+        id SERIAL PRIMARY KEY,
+        shop_id INTEGER REFERENCES shops(id),
+        user_id INTEGER REFERENCES users(id),
+        action TEXT NOT NULL,
+        detail JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      'CREATE INDEX audit_logs_shop_idx ON audit_logs(shop_id, created_at)',
+    ],
+  },
+  {
+    // Every row has its shop and its number by now, so from here on it must.
+    id: '006-shop-required',
+    sql: [
+      ...SHOP_TABLES.map((table) => `ALTER TABLE ${table} ALTER COLUMN shop_id SET NOT NULL`),
+      'ALTER TABLE orders ALTER COLUMN order_no SET NOT NULL',
+      'ALTER TABLE bills ALTER COLUMN bill_no SET NOT NULL',
+    ],
+  },
 ];
 
+const isEmpty = async (db) =>
+  !(await db.query('SELECT 1 FROM categories UNION ALL SELECT 1 FROM tables LIMIT 1')).rows.length;
+
 const appliedMigrations = async (db) => new Set((await db.query('SELECT id FROM schema_migrations')).rows.map((r) => r.id));
+
+// Takes all tables before the first one is changed. Customers may be ordering at
+// this moment: an order that is being saved holds some tables and waits for the
+// next, which this may hold already. Then the order goes first: this lets go of
+// every table and tries again.
+async function lockTables(db) {
+  const { rows: [{ tables }] } = await db.query(
+    `SELECT string_agg(quote_ident(tablename), ', ') AS tables FROM pg_tables WHERE schemaname = 'public' AND pg_has_role(tableowner, 'USAGE')`);
+  await db.query(`SET LOCAL lock_timeout = '100ms'`);
+  for (let tries = 1; ; tries++) {
+    await db.query('SAVEPOINT nothing_locked');
+    try {
+      return await db.query(`LOCK TABLE ${tables} IN ACCESS EXCLUSIVE MODE`);
+    } catch (err) {
+      const waitedTooLong = err.code === '55P03';
+      if (!waitedTooLong || tries === 50) throw err;
+      await db.query('ROLLBACK TO SAVEPOINT nothing_locked');
+    }
+  }
+}
 
 export async function migrate(client) {
   // Usually everything is applied already and this one query is all it takes.
@@ -139,11 +251,16 @@ export async function migrate(client) {
     await db.query('SELECT pg_advisory_xact_lock(727274)');
     await db.query('CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
     const done = await appliedMigrations(db);
-    for (const m of MIGRATIONS.filter((x) => !done.has(x.id))) {
+    const pending = MIGRATIONS.filter((m) => !done.has(m.id));
+    if (!pending.length) return;
+    await lockTables(db);
+    for (const m of pending) {
       for (const stmt of m.sql) await db.query(stmt);
       await db.query('INSERT INTO schema_migrations (id) VALUES ($1)', [m.id]);
       console.log(`Database migration applied: ${m.id}`);
     }
+    // Only a new installation, never a shop that has emptied its menu.
+    if (!done.size && await isEmpty(db)) await addSampleMenu(db, FIRST_SHOP);
   });
 }
 
@@ -157,54 +274,3 @@ export const linkOldBills = (db) =>
     WHERE o.bill_id IS NULL AND o.status <> 'cancelled' AND o.table_id = b.table_id
       AND o.created_at >= b.opened_at AND o.created_at <= b.paid_at
       AND NOT EXISTS (SELECT 1 FROM orders linked WHERE linked.bill_id = b.id)`);
-
-export function newToken() {
-  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-  let s = '';
-  for (let i = 0; i < 10; i++) s += chars[Math.floor(Math.random() * chars.length)];
-  return s;
-}
-
-export async function seed(db) {
-  const { rows } = await db.query('SELECT COUNT(*)::int AS n FROM categories');
-  if (rows[0].n > 0) return;
-
-  const cat = async (name, sort) =>
-    (await db.query('INSERT INTO categories (name, sort_order) VALUES ($1,$2) RETURNING id', [name, sort])).rows[0].id;
-  const main = await cat('อาหารจานเดียว', 1);
-  const noodle = await cat('ก๋วยเตี๋ยว', 2);
-  const drink = await cat('เครื่องดื่ม', 3);
-
-  const spicy = { name: 'ระดับความเผ็ด', required: true, max: 1, choices: [
-    { name: 'ไม่เผ็ด', price: 0 }, { name: 'เผ็ดน้อย', price: 0 }, { name: 'เผ็ดกลาง', price: 0 }, { name: 'เผ็ดมาก', price: 0 } ] };
-  const protein = { name: 'เลือกเนื้อสัตว์', required: true, max: 1, choices: [
-    { name: 'หมู', price: 0 }, { name: 'ไก่', price: 0 }, { name: 'กุ้ง', price: 20 }, { name: 'ทะเลรวม', price: 30 } ] };
-  const extras = { name: 'เพิ่มเติม', required: false, max: 3, choices: [
-    { name: 'ไข่ดาว', price: 10 }, { name: 'ไข่เจียว', price: 15 }, { name: 'พิเศษ (เพิ่มปริมาณ)', price: 20 } ] };
-  const size = { name: 'ขนาด', required: true, max: 1, choices: [ { name: 'ธรรมดา', price: 0 }, { name: 'ใหญ่', price: 10 } ] };
-  const sweet = { name: 'ความหวาน', required: true, max: 1, choices: [
-    { name: 'หวานน้อย', price: 0 }, { name: 'หวานปกติ', price: 0 }, { name: 'ไม่หวาน', price: 0 } ] };
-  const noodleType = { name: 'เส้น', required: true, max: 1, choices: [
-    { name: 'เส้นเล็ก', price: 0 }, { name: 'เส้นใหญ่', price: 0 }, { name: 'บะหมี่', price: 0 }, { name: 'วุ้นเส้น', price: 0 } ] };
-
-  const items = [
-    [main, 'ข้าวกะเพรา', 'ผัดกะเพราใบสด หอมกลิ่นพริกกระเทียม', 60, [protein, spicy, extras]],
-    [main, 'ข้าวผัด', 'ข้าวผัดหอมกระทะ เสิร์ฟพร้อมมะนาว', 60, [protein, extras]],
-    [main, 'ผัดไทย', 'เส้นจันท์ผัดซอสมะขาม ถั่วงอก กุยช่าย', 70, [protein, extras]],
-    [noodle, 'ก๋วยเตี๋ยวต้มยำ', 'น้ำซุปต้มยำรสจัดจ้าน', 60, [noodleType, spicy, size]],
-    [noodle, 'ก๋วยเตี๋ยวน้ำใส', 'น้ำซุปกระดูกหมูตุ๋น', 55, [noodleType, size]],
-    [drink, 'ชาไทยเย็น', 'ชาไทยเข้มข้น', 45, [sweet, size]],
-    [drink, 'กาแฟเย็น', 'กาแฟโรบัสต้าคั่วเข้ม', 50, [sweet, size]],
-    [drink, 'น้ำเปล่า', '', 15, []],
-  ];
-  let i = 0;
-  for (const [c, name, desc, price, opts] of items) {
-    await db.query(
-      'INSERT INTO menu_items (category_id, name, description, price, options, sort_order) VALUES ($1,$2,$3,$4,$5,$6)',
-      [c, name, desc, price, JSON.stringify(opts), i++],
-    );
-  }
-  for (let t = 1; t <= 5; t++) {
-    await db.query('INSERT INTO tables (name, token) VALUES ($1,$2)', [`โต๊ะ ${t}`, newToken()]);
-  }
-}

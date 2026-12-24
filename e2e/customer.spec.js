@@ -125,7 +125,7 @@ test('a dish that is deleted while its options are open does not break the page'
   await expect(page.getByText('ไม่มีเมนูนี้แล้ว')).toBeVisible();
 });
 
-test('"my orders" shows the note the customer typed', async ({ page, request }) => {
+test('"my orders" shows the number of the order and the note the customer typed', async ({ page, request }) => {
   const table = await newTable(request, 'โต๊ะหมายเหตุ');
   await page.goto(`/t/${table.token}`);
   await page.getByRole('button', { name: /น้ำเปล่า/ }).click();
@@ -134,6 +134,8 @@ test('"my orders" shows the note the customer typed', async ({ page, request }) 
   await page.getByRole('button', { name: /ดูตะกร้า/ }).click();
   await page.getByRole('button', { name: 'ยืนยันสั่งอาหาร' }).click();
   await expect(page.locator('.order-card')).toContainText('หมายเหตุ: ไม่ใส่น้ำแข็ง');
+  const { orders: [saved] } = await api(request, 'GET', `/tables/${table.token}/live`);
+  await expect(page.locator('.order-card')).toContainText(`ออเดอร์ #${saved.order_no}`);
 });
 
 for (const [width, columns] of [[375, 1], [768, 2], [1440, 2]]) {

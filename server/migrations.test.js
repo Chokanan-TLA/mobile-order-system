@@ -1,0 +1,187 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+import { migrate, MIGRATIONS } from './schema.js';
+
+const SHOP_TABLES = ['bills', 'categories', 'images', 'menu_items', 'order_items', 'orders', 'service_requests', 'settings', 'tables'];
+
+async function database() {
+  const pg = new PGlite();
+  const rows = async (text, params) => (await pg.query(text, params)).rows;
+  return { rows, client: { query: (text, params) => pg.query(text, params), tx: (fn) => pg.transaction(fn) } };
+}
+
+// A database with the tables of the version before there were shops.
+async function databaseBeforeShops() {
+  const db = await database();
+  await db.rows('CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+  for (const { id, sql } of MIGRATIONS.slice(0, MIGRATIONS.findIndex((m) => m.id === '005-shops'))) {
+    for (const statement of sql) await db.rows(statement);
+    await db.rows('INSERT INTO schema_migrations (id) VALUES ($1)', [id]);
+  }
+  return db;
+}
+
+// What the version before runs when a customer orders and when a table pays.
+const orderAsBefore = async (db) => (await db.rows('INSERT INTO orders (table_id, note, total) VALUES (1, $1, 15) RETURNING id', ['']))[0].id;
+const billAsBefore = async (db) => (await db.rows(
+  `INSERT INTO bills (table_id, table_name, order_count, total, opened_at, payment_method) VALUES (1, 'โต๊ะ 1', 1, 15, now(), 'cash') RETURNING id`))[0].id;
+const saveSettingAsBefore = (db, name) => db.rows(
+  `INSERT INTO settings (key, value, updated_at) VALUES ('shop', $1, now())
+   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify({ name })]);
+
+const numbers = async (db, table, column) => Object.fromEntries((await db.rows(`SELECT id, ${column} FROM ${table} ORDER BY id`)).map((r) => [r.id, r[column]]));
+
+// One row in every table, and ids with gaps, as in a shop that has been open for a while.
+async function shopInUse() {
+  const db = await databaseBeforeShops();
+  await db.rows(`INSERT INTO categories (name) VALUES ('อาหารจานเดียว')`);
+  await db.rows(`INSERT INTO menu_items (category_id, name, price) VALUES (1, 'ผัดไทย', 70)`);
+  await db.rows(`INSERT INTO tables (name, token) VALUES ('โต๊ะ 1', 'qr-on-paper')`);
+  await db.rows(`SELECT setval('orders_id_seq', 40), setval('bills_id_seq', 7)`);
+  await orderAsBefore(db);
+  await db.rows(`SELECT setval('orders_id_seq', 73)`);
+  await db.rows(`INSERT INTO order_items (order_id, name, unit_price, qty, line_total) VALUES ($1, 'น้ำเปล่า', 15, 1, 15)`, [await orderAsBefore(db)]);
+  await billAsBefore(db);
+  await db.rows(`INSERT INTO service_requests (table_id, type) VALUES (1, 'bill')`);
+  await db.rows(`INSERT INTO images (id, mime, data) VALUES ('abc', 'image/png', '\\x00')`);
+  await saveSettingAsBefore(db, 'ครัวบ้านสวน');
+  return db;
+}
+
+const everything = async (db) => Object.fromEntries(await Promise.all(
+  SHOP_TABLES.map(async (table) => [table, await db.rows(`SELECT * FROM ${table} ORDER BY 1`)])));
+
+test('everything saved before there were shops belongs to the first shop, and is otherwise the same', async () => {
+  const db = await shopInUse();
+  const before = await everything(db);
+  await migrate(db.client);
+  const after = await everything(db);
+
+  assert.deepEqual(await db.rows('SELECT id, slug, status FROM shops'), [{ id: 1, slug: 'main', status: 'active' }]);
+  for (const table of SHOP_TABLES) {
+    assert.ok(after[table].length, table);
+    assert.deepEqual(after[table].map((r) => r.shop_id), after[table].map(() => 1), table);
+    const { shop_id, order_no, bill_no, ...same } = after[table][0];
+    assert.deepEqual(same, before[table][0], table);
+  }
+  // The numbers that people wrote down or printed stay what they were.
+  assert.deepEqual(await numbers(db, 'orders', 'order_no'), { 41: 41, 74: 74 });
+  assert.deepEqual(await numbers(db, 'bills', 'bill_no'), { 8: 8 });
+});
+
+test('the version before keeps working on the new tables, so it is possible to go back to it', async () => {
+  const db = await shopInUse();
+  await migrate(db.client);
+  await db.rows(`SELECT setval('orders_id_seq', 106), setval('bills_id_seq', 40)`); // Postgres skips ids now and then
+  const [order, bill] = [await orderAsBefore(db), await billAsBefore(db)];
+  assert.equal((await numbers(db, 'orders', 'order_no'))[order], 75, 'the next number, also when an id was skipped');
+  assert.equal((await numbers(db, 'bills', 'bill_no'))[bill], 9);
+
+  await saveSettingAsBefore(db, 'ครัวใหม่');
+  assert.deepEqual(await db.rows('SELECT shop_id, key, value FROM settings'), [{ shop_id: 1, key: 'shop', value: { name: 'ครัวใหม่' } }]);
+});
+
+// The database during a change: `before` runs before each of its statements.
+const during = (db, before) => ({
+  ...db.client,
+  tx: (fn) => db.client.tx((run) => fn({ query: async (text, params) => { await before(text, run); return run.query(text, params); } })),
+});
+
+test('customers who order and pay while the tables are being changed do not mix up the numbers', async () => {
+  const db = await shopInUse();
+  let last;
+  await migrate(during(db, async (text, run) => {
+    // The last moment for the version before: right before its tables are locked.
+    if (last || !/^(LOCK|ALTER) TABLE .*\borders\b/.test(text)) return;
+    const same = { rows: async (...query) => (await run.query(...query)).rows };
+    last = { order: await orderAsBefore(same), bill: await billAsBefore(same) };
+  }));
+  assert.deepEqual(last, { order: 75, bill: 9 });
+  assert.deepEqual(await numbers(db, 'orders', 'order_no'), { 41: 41, 74: 74, 75: 75 });
+
+  // Otherwise nobody could order any more: the next number would be taken.
+  const [order, bill] = [await orderAsBefore(db), await billAsBefore(db)];
+  assert.equal((await numbers(db, 'orders', 'order_no'))[order], 76);
+  assert.equal((await numbers(db, 'bills', 'bill_no'))[bill], 10);
+});
+
+test('the change waits for customers who are ordering, and is made completely or not at all', async () => {
+  const db = await shopInUse();
+  const refuse = (code) => { throw Object.assign(new Error('LOCK TABLE refused'), { code }); };
+  const made = async () => (await db.rows(`SELECT to_regclass('shops') IS NOT NULL AS made`))[0].made;
+
+  await assert.rejects(migrate(during(db, (text) => { if (text.includes('audit_logs')) refuse('57014'); })), /refused/);
+  assert.equal(await made(), false);
+
+  let tries = 0;
+  await migrate(during(db, (text) => { if (text.startsWith('LOCK TABLE') && ++tries < 3) refuse('55P03'); }));
+  assert.equal(tries, 3);
+  assert.equal(await made(), true);
+});
+
+test('every shop counts its orders and bills from 1, and a number is only used up by what was saved', async () => {
+  const db = await shopInUse();
+  await migrate(db.client);
+  const [{ id: shop }] = await db.rows(`INSERT INTO shops (slug) VALUES ('second') RETURNING id`);
+  const [{ id: table }] = await db.rows(`INSERT INTO tables (shop_id, name, token) VALUES ($1, 'โต๊ะ 1', 'another-qr') RETURNING id`, [shop]);
+  const order = (run) => run.query('INSERT INTO orders (shop_id, table_id) VALUES ($1, $2) RETURNING order_no', [shop, table]).then((r) => r.rows[0].order_no);
+  const bill = () => db.rows(`INSERT INTO bills (shop_id, table_id, table_name, opened_at) VALUES ($1, $2, 'โต๊ะ 1', now()) RETURNING bill_no`, [shop, table]);
+
+  assert.equal(await order(db.client), 1);
+  await assert.rejects(db.client.tx(async (run) => { assert.equal(await order(run), 2); throw new Error('the kitchen caught fire'); }), /fire/);
+  assert.equal(await order(db.client), 2);
+  assert.deepEqual(await bill(), [{ bill_no: 1 }]);
+
+  await orderAsBefore(db);
+  assert.deepEqual(await db.rows('SELECT slug, last_order_no, last_bill_no FROM shops ORDER BY id'), [
+    { slug: 'main', last_order_no: 75, last_bill_no: 8 }, { slug: 'second', last_order_no: 2, last_bill_no: 1 },
+  ]);
+  await assert.rejects(db.rows('UPDATE orders SET order_no = 1 WHERE shop_id = $1', [shop]), /orders_no_idx/);
+});
+
+test('only a new installation starts with the sample menu, not another shop or one that deleted its menu', async () => {
+  const count = (db) => db.rows('SELECT (SELECT COUNT(*)::int FROM categories) AS categories, (SELECT COUNT(*)::int FROM menu_items) AS items, (SELECT COUNT(*)::int FROM tables) AS tables');
+
+  const fresh = await database();
+  await migrate(fresh.client);
+  await fresh.rows(`INSERT INTO shops (slug) VALUES ('second')`);
+  assert.deepEqual(await count(fresh), [{ categories: 3, items: 8, tables: 5 }]);
+  assert.deepEqual(await fresh.rows('SELECT DISTINCT shop_id FROM (SELECT shop_id FROM categories UNION ALL SELECT shop_id FROM menu_items UNION ALL SELECT shop_id FROM tables) x'), [{ shop_id: 1 }]);
+
+  // Nothing in the menu, no table: this shop is just not using them right now.
+  const emptied = await databaseBeforeShops();
+  await migrate(emptied.client);
+  assert.deepEqual(await count(emptied), [{ categories: 0, items: 0, tables: 0 }]);
+
+  // In use since before the list of migrations was kept.
+  const oldest = await shopInUse();
+  await oldest.rows('DROP TABLE schema_migrations');
+  await migrate(oldest.client);
+  assert.deepEqual(await count(oldest), [{ categories: 1, items: 1, tables: 1 }]);
+});
+
+test('every table with data of a shop says whose it is', async () => {
+  const db = await database();
+  await migrate(db.client);
+  const tables = await db.rows(`
+    SELECT t.table_name AS name, c.is_nullable FROM information_schema.tables t
+    LEFT JOIN information_schema.columns c ON c.table_schema = t.table_schema AND c.table_name = t.table_name AND c.column_name = 'shop_id'
+    WHERE t.table_schema = 'public' ORDER BY 1`);
+  assert.deepEqual(tables.filter((t) => t.is_nullable === 'NO').map((t) => t.name), [...SHOP_TABLES, 'shop_members'].sort());
+  // Not of one shop: the shops themselves, people (who can work in several) and what was done on the platform.
+  assert.deepEqual(tables.filter((t) => t.is_nullable !== 'NO').map((t) => t.name), ['audit_logs', 'schema_migrations', 'shops', 'users']);
+});
+
+test('people can work in several shops, with one role in each', async () => {
+  const db = await database();
+  await migrate(db.client);
+  await db.rows(`INSERT INTO shops (slug) VALUES ('second')`);
+  const [{ id }] = await db.rows(`INSERT INTO users (name, email) VALUES ('สมชาย', 'Somchai@example.com') RETURNING id`);
+  const join = (shop, role) => db.rows('INSERT INTO shop_members (shop_id, user_id, role) VALUES ($1, $2, $3)', [shop, id, role]);
+  await join(1, 'owner');
+  await join(2, 'cashier');
+  await assert.rejects(join(1, 'kitchen'), /shop_members_pkey/);
+  await assert.rejects(db.rows(`UPDATE shop_members SET role = 'boss'`), /role/);
+  await assert.rejects(db.rows(`INSERT INTO users (name, email) VALUES ('อีกคน', 'somchai@EXAMPLE.com')`), /users_email_idx/);
+});

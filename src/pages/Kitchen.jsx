@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, baht, clock, STATUS_LABEL, timeAgo } from '../api.js';
+import { api, baht, clock, orderNumber, STATUS_LABEL, timeAgo } from '../api.js';
 import { useAlertSound } from '../sound.js';
 import { useLiveData } from '../useLiveData.js';
 import { useNow } from '../useNow.js';
 import Button from '../components/Button.jsx';
 import { confirmDialog } from '../components/Dialog.jsx';
-import HomeScreenApp from '../components/HomeScreenApp.jsx';
 import Icon from '../components/Icon.jsx';
 import Loading from '../components/Loading.jsx';
 import Skeleton from '../components/Skeleton.jsx';
@@ -21,7 +20,7 @@ const COLUMNS = [
 const LATE_MINUTES = 15;
 
 export default function Kitchen() {
-  return <StaffGate title="หน้าจอครัว (KDS)">{(gate) => <Board {...gate} />}</StaffGate>;
+  return <StaffGate title="หน้าจอครัว (KDS)" app="kitchen">{(gate) => <Board {...gate} />}</StaffGate>;
 }
 
 function Board({ logout, expired }) {
@@ -46,7 +45,7 @@ function Board({ logout, expired }) {
       orders: b.orders.map((o) => (o.id === order.id ? { ...o, status } : o)).filter((o) => COLUMNS.some((c) => c.status === o.status)),
     }),
     () => api(`/orders/${order.id}/status`, { method: 'PATCH', body: { status }, staff: true }),
-    `ออเดอร์ #${order.id} ${order.table_name}: ${STATUS_LABEL[status]}`,
+    `ออเดอร์ ${orderNumber(order)} ${order.table_name}: ${STATUS_LABEL[status]}`,
   );
   const acknowledge = (request) => change(
     (b) => ({ ...b, requests: b.requests.filter((r) => r.id !== request.id) }),
@@ -57,14 +56,13 @@ function Board({ logout, expired }) {
     const message = o.paid
       ? `ลูกค้าจ่ายค่าออเดอร์นี้แล้ว (${baht(o.total)}) ถ้ายกเลิก ต้องคืนเงินให้ลูกค้าเอง ยอดขายในบิลจะไม่เปลี่ยน\n\nถ้าต้องการยกเลิกทั้งบิล ให้ทำที่ หลังร้าน > ยอดขาย > ประวัติบิล`
       : `ออเดอร์นี้ (${baht(o.total)}) จะหายจากจอครัวและไม่ถูกคิดเงิน`;
-    const ok = await confirmDialog(message, { title: `ยกเลิกออเดอร์ #${o.id} ของ${o.table_name}?`, danger: true, okText: 'ยกเลิกออเดอร์', cancelText: 'ไม่ยกเลิก' });
+    const ok = await confirmDialog(message, { title: `ยกเลิกออเดอร์ ${orderNumber(o)} ของ${o.table_name}?`, danger: true, okText: 'ยกเลิกออเดอร์', cancelText: 'ไม่ยกเลิก' });
     if (ok) move(o, 'cancelled');
   };
 
   const inColumn = (status) => board?.orders.filter((o) => o.status === status) ?? [];
   return (
     <div className="kds">
-      <HomeScreenApp name="kitchen" />
       <header className="kds-header">
         <Link className="btn ghost" to="/admin" aria-label="กลับหลังร้าน"><Icon name="back" /><span className="desktop-text">หลังร้าน</span></Link>
         <h1 className="grow">ครัว<span className="desktop-text"> · Kitchen Display</span></h1>
@@ -120,7 +118,7 @@ function Ticket({ order: o, column, now, onMove, onCancel }) {
     <article className={`ticket ${late ? 'late' : ''}`}>
       <div className="ticket-head">
         <strong className="ticket-table">{o.table_name}</strong>
-        <span className="muted small">#{o.id} · {clock(o.created_at)} · {timeAgo(o.created_at, now)}</span>
+        <span className="muted small">{orderNumber(o)} · {clock(o.created_at)} · {timeAgo(o.created_at, now)}</span>
       </div>
       {(o.paid || (o.acked && o.status === 'new')) && (
         <div className="ticket-tags">

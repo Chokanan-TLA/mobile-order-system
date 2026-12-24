@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, ScrollRestoration, useLocation, useOutletContext } from 'react-router-dom';
 import { useAlertSound } from '../sound.js';
 import Button from '../components/Button.jsx';
-import HomeScreenApp from '../components/HomeScreenApp.jsx';
 import Icon from '../components/Icon.jsx';
 import SoundButton from '../components/SoundButton.jsx';
 import StaffGate from '../components/StaffGate.jsx';
@@ -22,7 +21,7 @@ const visit = (location) => (location.key === 'default' ? location.pathname : lo
 export const useAdmin = useOutletContext;
 
 export default function Admin() {
-  return <StaffGate title="หลังร้าน (Admin)">{(gate) => <Layout {...gate} />}</StaffGate>;
+  return <StaffGate title="หลังร้าน (Admin)" app="admin">{(gate) => <Layout {...gate} />}</StaffGate>;
 }
 
 function Layout({ logout, expired }) {
@@ -41,7 +40,6 @@ function Layout({ logout, expired }) {
 
   return (
     <div className="admin">
-      <HomeScreenApp name="admin" />
       <header className="admin-header no-print">
         <div className="admin-bar">
           <h1>หลังร้าน</h1>
