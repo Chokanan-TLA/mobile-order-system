@@ -1,4 +1,7 @@
-import { expect, openAdmin, openTab, test } from './helpers.js';
+import { emptyRestaurant, expect, openAdmin, openTab, test } from './helpers.js';
+
+// The title counts what is still waiting, also from other tests.
+test.beforeEach(({ request }) => emptyRestaurant(request));
 
 const TABS = [['เมนู', 'menu'], ['หมวดหมู่', 'categories'], ['โต๊ะ', 'tables'], ['ยอดขาย', 'sales'], ['ตั้งค่า', 'settings']];
 

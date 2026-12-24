@@ -2,8 +2,9 @@ import { useRef, useState } from 'react';
 import { shrinkPhoto } from '../../image.js';
 
 // The picture of a menu item: a photo from this device, or a link to one.
-// `url` is what is saved now, `upload` a new photo as a data: URL.
-export default function PicturePicker({ url, upload, onChange }) {
+// `url` is what is saved now, `upload` a new photo as a data: URL, `errors` the
+// form's (useFormErrors).
+export default function PicturePicker({ url, upload, errors, onChange }) {
   const fileRef = useRef(null);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
@@ -37,7 +38,8 @@ export default function PicturePicker({ url, upload, onChange }) {
         {error && <p className="error small" role="alert">{error}</p>}
         <label className="field">
           <span>หรือใส่ลิงก์รูป (URL)</span>
-          <input value={isLink ? url : ''} placeholder="https://..." onChange={(e) => onChange({ image_url: e.target.value.trim(), image_data: undefined })} />
+          <input value={isLink ? url : ''} placeholder="https://..." {...errors.input('image_url')} onChange={(e) => onChange({ image_url: e.target.value.trim(), image_data: undefined })} />
+          {errors.message('image_url')}
         </label>
       </div>
     </div>

@@ -20,10 +20,13 @@ test('editing an item keeps its display order unless a new one is sent', async (
   assert.equal((await put(`/admin/items/${before.id}`, { ...before, sort_order: 'abc' })).status, 400);
 });
 
-test('renaming a category keeps its display order', async () => {
+test('renaming a category keeps its display order, and moving it keeps its name', async () => {
   const drinks = (await get('/admin/categories')).find((c) => c.name === 'เครื่องดื่ม');
+  const now = async () => (await get('/admin/categories')).find((c) => c.id === drinks.id);
   await put(`/admin/categories/${drinks.id}`, { name: 'เครื่องดื่มเย็น' });
-  assert.equal((await get('/admin/categories')).find((c) => c.id === drinks.id).sort_order, drinks.sort_order);
+  assert.equal((await now()).sort_order, drinks.sort_order);
+  await put(`/admin/categories/${drinks.id}`, { sort_order: 3 });
+  assert.equal((await now()).name, 'เครื่องดื่มเย็น');
 });
 
 test('the menu is sorted by category order, then item order', async () => {

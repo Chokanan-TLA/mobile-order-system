@@ -1,4 +1,4 @@
-import { api, emptyRestaurant, expect, newTable, test } from './helpers.js';
+import { api, emptyRestaurant, expect, newTable, refresh, test } from './helpers.js';
 
 // Other files may use the same site next.
 test.afterEach(({ request }) => emptyRestaurant(request));
@@ -39,6 +39,20 @@ test('a dish that sold out is marked in the cart and must be removed first', asy
   await page.getByRole('button', { name: 'ยืนยันสั่งอาหาร' }).click();
   await expect(page.locator('.order-card')).toContainText('ชาไทยเย็น');
   await api(request, 'PATCH', `/admin/items/${water.id}/available`, { available: true });
+});
+
+test('a dish that is deleted while its options are open does not break the page', async ({ page, request }) => {
+  const table = await newTable(request, 'โต๊ะของเลิกขาย');
+  const special = await api(request, 'POST', '/admin/items', { name: 'เมนูพิเศษวันนี้', price: 99.5 });
+  await page.goto(`/t/${table.token}`);
+  await page.getByRole('button', { name: /เมนูพิเศษวันนี้/ }).click();
+  await api(request, 'DELETE', `/admin/items/${special.id}`);
+  await refresh(page);
+  await expect(page.locator('.menu-card', { hasText: 'เมนูพิเศษวันนี้' })).toHaveCount(0);
+  await add(page).click();
+  await page.getByRole('button', { name: /ดูตะกร้า/ }).click();
+  await expect(page.locator('.cart-line')).toContainText('เมนูพิเศษวันนี้');
+  await expect(page.getByText('ไม่มีเมนูนี้แล้ว')).toBeVisible();
 });
 
 test('"my orders" shows the note the customer typed', async ({ page, request }) => {

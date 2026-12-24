@@ -6,8 +6,6 @@ import { httpError } from './pricing.js';
 const MAX_BYTES = 1_500_000;
 const URL_START = '/api/images/';
 
-export const isUploaded = (url) => url.startsWith(URL_START);
-
 // Saves a picture sent as a data: URL and returns the address it is served at.
 export async function saveImage(db, dataUrl) {
   const [, mime, base64] = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(String(dataUrl)) ?? [];

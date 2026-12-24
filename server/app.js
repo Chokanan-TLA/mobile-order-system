@@ -6,8 +6,8 @@ import {
   checkout, clearTable, currentBill, kitchenOrders, newOrders, openCalls, orderById, salesReport, tableCalls, tablesOverview, visitOrders,
 } from './billing.js';
 import { billById, searchBills, voidBill } from './bills.js';
-import { deleteUnusedImages, imageById, isUploaded, saveImage } from './images.js';
-import { itemErrors } from '../shared/menuItem.js';
+import { deleteUnusedImages, imageById, saveImage } from './images.js';
+import { isWhole, itemErrors } from '../shared/menuItem.js';
 import { parseMoney, sumMoney } from '../shared/money.js';
 import { promptpayPayload, promptpayIdError, parseThaiQr, withAmount, sanitizeId } from '../shared/promptpay.js';
 
@@ -42,7 +42,7 @@ const id = (req) => Number(req.params.id);
 function sortOrder(body) {
   const v = body?.sort_order;
   if (v === undefined || v === null || String(v).trim() === '') return null;
-  if (!Number.isInteger(Number(v))) throw httpError(400, 'ลำดับการแสดงต้องเป็นจำนวนเต็ม');
+  if (!isWhole(v)) throw httpError(400, 'ลำดับการแสดงต้องเป็นจำนวนเต็ม');
   return Number(v);
 }
 
@@ -257,7 +257,7 @@ admin.get('/categories', async (_req, res) => {
 // Two categories with one name cannot be told apart in the menu. The table is
 // locked, so that two requests at the same moment cannot both add the name.
 async function newCategoryName(conn, body, current) {
-  const name = trimmed(body?.name).replace(/\s+/g, ' ');
+  const name = trimmed(body?.name ?? current?.name).replace(/\s+/g, ' ');
   if (!name) throw httpError(400, 'ใส่ชื่อหมวดหมู่');
   if (name === current?.name) return name;
   await conn.query('LOCK TABLE categories IN SHARE ROW EXCLUSIVE MODE');
@@ -308,14 +308,12 @@ function cleanItem(body = {}) {
   };
   const [problem] = Object.values(itemErrors(item));
   if (problem) throw httpError(400, problem);
-  const image = trimmed(body.image_url);
-  if (image && !isUploaded(image) && !/^https?:\/\//i.test(image)) throw httpError(400, 'ลิงก์รูปต้องขึ้นต้นด้วย https://');
   return {
     category_id: body.category_id ? Number(body.category_id) : null,
     name: trimmed(body.name),
     description: String(body.description ?? ''),
     price: parseMoney(body.price),
-    image_url: image,
+    image_url: trimmed(body.image_url),
     available: body.available !== false,
     options: JSON.stringify(item.options.map((g) => ({
       ...g,

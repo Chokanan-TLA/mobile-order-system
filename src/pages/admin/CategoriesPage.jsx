@@ -29,7 +29,7 @@ export default function CategoriesPage() {
       reload();
     }
   };
-  const update = (c, patch, done) => send(`/${c.id}`, { method: 'PUT', body: { ...c, ...patch } }, done);
+  const update = (c, patch, done) => send(`/${c.id}`, { method: 'PUT', body: patch }, done);
 
   const add = async (e) => {
     e.preventDefault();

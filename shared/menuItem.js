@@ -2,7 +2,9 @@ import { parseMoney } from './money.js';
 
 const PRICE = 'ราคาต้องเป็นตัวเลข 0 ขึ้นไป ทศนิยมไม่เกิน 2 ตำแหน่ง';
 const isBlank = (text) => !String(text ?? '').trim();
-const isWhole = (n) => Number.isSafeInteger(Number(n));
+const isLink = (url) => /^(https?:\/\/|\/api\/images\/)/i.test(url.trim());
+// A whole number that fits in the database.
+export const isWhole = (n) => Number.isInteger(Number(n)) && Math.abs(n) < 2 ** 31;
 
 // What is wrong with a menu item, as { field: message }. The form shows each
 // message under its field, and the server refuses the item with the first one.
@@ -12,6 +14,7 @@ export function itemErrors(item) {
   if (isBlank(item.price)) errors.price = 'ใส่ราคา';
   else if (!Number.isFinite(parseMoney(item.price))) errors.price = PRICE;
   if (!isBlank(item.sort_order) && !isWhole(item.sort_order)) errors.sort_order = 'ลำดับการแสดงต้องเป็นจำนวนเต็ม';
+  if (!isBlank(item.image_url) && !isLink(item.image_url)) errors.image_url = 'ลิงก์รูปต้องขึ้นต้นด้วย https://';
 
   item.options.forEach((group, g) => {
     const at = `options.${g}`;

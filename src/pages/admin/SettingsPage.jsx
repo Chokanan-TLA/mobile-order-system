@@ -101,7 +101,8 @@ function SettingsForm({ saved }) {
       const payment = {
         enabled: form.enabled,
         mode: form.mode,
-        promptpay_id: sanitizeId(form.promptpay_id),
+        // A half-typed number behind the other choice must not stop the saving.
+        promptpay_id: sanitizeId(idError ? stored.promptpay_id : form.promptpay_id),
         account_name: form.account_name,
         qr_payload: form.qr_payload,
       };

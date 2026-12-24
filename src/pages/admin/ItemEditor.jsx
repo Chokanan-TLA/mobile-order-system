@@ -73,7 +73,7 @@ export default function ItemEditor({ item, cats, onClose, onSaved }) {
         <label className="field span2"><span>คำอธิบาย</span><input value={f.description} onChange={(e) => set('description', e.target.value)} /></label>
         <Switch checked={f.available} onChange={(on) => set('available', on)} label="เปิดขาย" on="ขายอยู่" off="หมด" />
       </div>
-      <PicturePicker url={f.image_url} upload={f.image_data} onChange={(picture) => setF((x) => ({ ...x, ...picture }))} />
+      <PicturePicker url={f.image_url} upload={f.image_data} errors={errors} onChange={(picture) => setF((x) => ({ ...x, ...picture }))} />
 
       <h3>ตัวเลือกเสริม</h3>
       {f.options.map((g, gi) => (

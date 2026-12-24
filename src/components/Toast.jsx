@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 let show = () => {};
 
@@ -8,9 +8,10 @@ export const toast = (message) => show(message);
 
 export function ToastHost() {
   const [current, setCurrent] = useState(null);
+  const shown = useRef(0);
 
   useEffect(() => {
-    show = (message) => setCurrent({ message });
+    show = (message) => setCurrent({ message, key: ++shown.current });
     return () => { show = () => {}; };
   }, []);
   useEffect(() => {
@@ -19,5 +20,5 @@ export function ToastHost() {
     return () => clearTimeout(timer);
   }, [current]);
 
-  return <div className="toast-area no-print" role="status">{current && <div className="toast">{current.message}</div>}</div>;
+  return <div className="toast-area no-print" role="status">{current && <div key={current.key} className="toast">{current.message}</div>}</div>;
 }

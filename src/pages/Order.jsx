@@ -78,10 +78,9 @@ export default function Order() {
   if (error) return <div className="center-msg"><h2>ขออภัย</h2><p>{error}</p><p className="muted">กรุณาสแกน QR Code ที่โต๊ะอีกครั้ง หรือแจ้งพนักงาน</p></div>;
   if (!menu || !table) return <div className="center-msg"><div className="spinner" /></div>;
 
-  const addToCart = (line) => {
-    const item = itemsById.get(line.menuItemId);
-    // The names show which dish it was, and whether its options changed since.
-    const seen = { name: item.name, picked: describe(item, line.choices) };
+  const addToCart = (item, line) => {
+    // The names tell later which dish this was, and whether its options changed.
+    const seen = { menuItemId: item.id, name: item.name, picked: describe(item, line.choices) };
     setCart((c) => [...c, { ...line, ...seen, key: crypto.randomUUID?.() ?? String(Math.random()) }]);
     setPicking(null);
     toast(`เพิ่ม ${item.name} ลงตะกร้าแล้ว`);
@@ -177,17 +176,17 @@ export default function Order() {
               <section key={c.id} ref={(el) => (sectionRefs.current[c.id] = el)}>
                 <h2>{c.name}</h2>
                 <div className="menu-grid">
-                {c.items.map((item) => (
-                  <button key={item.id} className={`menu-card ${item.available ? '' : 'soldout'}`} disabled={!item.available} onClick={() => setPicking(item)}>
-                    <MenuImage src={item.image_url} name={item.name} />
-                    <div className="menu-info">
-                      <div className="menu-name">{item.name}</div>
-                      {item.description && <div className="muted small clamp">{item.description}</div>}
-                      <div className="menu-price">{item.available ? baht(item.price) : 'หมดชั่วคราว'}</div>
-                    </div>
-                    {item.available && <span className="add-btn" aria-hidden="true">+</span>}
-                  </button>
-                ))}
+                  {c.items.map((item) => (
+                    <button key={item.id} className={`menu-card ${item.available ? '' : 'soldout'}`} disabled={!item.available} onClick={() => setPicking(item)}>
+                      <MenuImage src={item.image_url} name={item.name} />
+                      <div className="menu-info">
+                        <div className="menu-name">{item.name}</div>
+                        {item.description && <div className="muted small clamp">{item.description}</div>}
+                        <div className="menu-price">{item.available ? baht(item.price) : 'หมดชั่วคราว'}</div>
+                      </div>
+                      {item.available && <span className="add-btn" aria-hidden="true">+</span>}
+                    </button>
+                  ))}
                 </div>
               </section>
             ))}
@@ -271,43 +270,43 @@ export default function Order() {
             ? <button type="button" className="btn ghost block" onClick={() => setView('menu')}>กลับไปที่เมนู</button>
             : <button type="button" className="btn primary block" disabled={!bill?.items.length} onClick={() => callStaff('bill')}>ยืนยันเรียกเช็คบิล</button>}
         >
-            {!bill && <div className="spinner" />}
-            {bill && (
-              <>
-                {pending('bill') && (
-                  <div className="bill-banner">
-                    🧾 {billOnItsWay ? 'พนักงานรับทราบแล้ว กำลังมาเช็คบิลที่โต๊ะ' : 'เรียกเช็คบิลแล้ว กรุณารอพนักงานสักครู่ หรือติดต่อเคาน์เตอร์'}
-                  </div>
-                )}
-                <div className="muted small">รายการอาหารที่สั่ง ({bill.items.reduce((s, l) => s + l.qty, 0)}) · กรุณาตรวจสอบรายการก่อนเรียกเช็คบิล</div>
-                {bill.items.length === 0 && <p className="muted center">ยังไม่มีรายการอาหาร</p>}
-                <ul className="plain bill-lines">
-                  {bill.items.map((l, i) => (
-                    <li key={i}>
-                      <span className="qty">{l.qty}×</span>
-                      <span className="grow">
-                        {l.name}
-                        {l.options.length > 0 && <div className="muted small">{l.options.map((x) => x.choice).join(', ')}</div>}
-                      </span>
-                      <span>{baht(l.line_total)}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="row between total"><span>รวมทั้งหมด</span><strong className="brand">{baht(bill.total)}</strong></div>
-                {pending('bill') && bill.payment && (
-                  <>
-                    <PromptPayQR payment={bill.payment} fileName={`promptpay-${table.name}-${bill.total}.png`} />
-                    <p className="small muted center">
-                      สแกนจากมือถือเครื่องนี้: กด "บันทึกรูป QR" แล้วเปิดแอปธนาคาร → สแกน → เลือกรูปจากอัลบั้ม
-                      <br />โอนแล้วกรุณาแจ้งพนักงาน หรือแสดงสลิป
-                    </p>
-                  </>
-                )}
-                {!pending('bill') && bill.payment && (
-                  <p className="small muted">ชำระได้ทั้งเงินสด และสแกนจ่ายพร้อมเพย์ (QR จะแสดงหลังกดเรียกเช็คบิล)</p>
-                )}
-              </>
-            )}
+          {!bill && <div className="spinner" />}
+          {bill && (
+            <>
+              {pending('bill') && (
+                <div className="bill-banner">
+                  🧾 {billOnItsWay ? 'พนักงานรับทราบแล้ว กำลังมาเช็คบิลที่โต๊ะ' : 'เรียกเช็คบิลแล้ว กรุณารอพนักงานสักครู่ หรือติดต่อเคาน์เตอร์'}
+                </div>
+              )}
+              <div className="muted small">รายการอาหารที่สั่ง ({bill.items.reduce((s, l) => s + l.qty, 0)}) · กรุณาตรวจสอบรายการก่อนเรียกเช็คบิล</div>
+              {bill.items.length === 0 && <p className="muted center">ยังไม่มีรายการอาหาร</p>}
+              <ul className="plain bill-lines">
+                {bill.items.map((l, i) => (
+                  <li key={i}>
+                    <span className="qty">{l.qty}×</span>
+                    <span className="grow">
+                      {l.name}
+                      {l.options.length > 0 && <div className="muted small">{l.options.map((x) => x.choice).join(', ')}</div>}
+                    </span>
+                    <span>{baht(l.line_total)}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="row between total"><span>รวมทั้งหมด</span><strong className="brand">{baht(bill.total)}</strong></div>
+              {pending('bill') && bill.payment && (
+                <>
+                  <PromptPayQR payment={bill.payment} fileName={`promptpay-${table.name}-${bill.total}.png`} />
+                  <p className="small muted center">
+                    สแกนจากมือถือเครื่องนี้: กด "บันทึกรูป QR" แล้วเปิดแอปธนาคาร → สแกน → เลือกรูปจากอัลบั้ม
+                    <br />โอนแล้วกรุณาแจ้งพนักงาน หรือแสดงสลิป
+                  </p>
+                </>
+              )}
+              {!pending('bill') && bill.payment && (
+                <p className="small muted">ชำระได้ทั้งเงินสด และสแกนจ่ายพร้อมเพย์ (QR จะแสดงหลังกดเรียกเช็คบิล)</p>
+              )}
+            </>
+          )}
         </Modal>
       )}
 
@@ -365,38 +364,38 @@ function ItemPicker({ item, onClose, onAdd }) {
       footer={(
         <>
           <Stepper value={qty} min={1} onChange={setQty} />
-          <button type="button" className="btn primary grow" disabled={!!missing} onClick={() => onAdd({ menuItemId: item.id, qty, choices, note: note.trim() })}>
+          <button type="button" className="btn primary grow" disabled={!!missing} onClick={() => onAdd(item, { qty, choices, note: note.trim() })}>
             {missing ? `เลือก${missing.name}` : `เพิ่มลงตะกร้า ${baht(lineUnit(item, choices) * qty)}`}
           </button>
         </>
       )}
     >
-        <MenuImage className="picker-img" src={item.image_url} placeholder={false} />
-        <div className="menu-price">{baht(item.price)}</div>
-        {item.description && <p className="muted">{item.description}</p>}
-        {groups.map((g, gi) => (
-          <fieldset key={gi} className="opt-group">
-            <legend>
-              {g.name}{' '}
-              <span className={`tag ${g.required ? 'req' : ''}`}>{g.required ? 'ต้องเลือก' : 'ไม่บังคับ'}</span>
-              {g.max > 1 && <span className="muted small"> เลือกได้สูงสุด {g.max}</span>}
-            </legend>
-            {g.choices.map((c, ci) => {
-              const on = (choices[gi] || []).includes(ci);
-              return (
-                <label key={ci} className={`opt ${on ? 'on' : ''}`}>
-                  <input type={g.max === 1 ? 'radio' : 'checkbox'} name={`g${gi}`} checked={on} onChange={() => toggle(gi, ci)} onClick={() => g.max === 1 && !g.required && on && toggle(gi, ci)} />
-                  <span className="grow">{c.name}</span>
-                  {c.price > 0 && <span className="muted">+{baht(c.price)}</span>}
-                </label>
-              );
-            })}
-          </fieldset>
-        ))}
-        <label className="field">
-          <span>หมายเหตุถึงครัว</span>
-          <input value={note} maxLength={200} placeholder="เช่น ไม่ใส่ผักชี" onChange={(e) => setNote(e.target.value)} />
-        </label>
+      <MenuImage className="picker-img" src={item.image_url} placeholder={false} />
+      <div className="menu-price">{baht(item.price)}</div>
+      {item.description && <p className="muted">{item.description}</p>}
+      {groups.map((g, gi) => (
+        <fieldset key={gi} className="opt-group">
+          <legend>
+            {g.name}{' '}
+            <span className={`tag ${g.required ? 'req' : ''}`}>{g.required ? 'ต้องเลือก' : 'ไม่บังคับ'}</span>
+            {g.max > 1 && <span className="muted small"> เลือกได้สูงสุด {g.max}</span>}
+          </legend>
+          {g.choices.map((c, ci) => {
+            const on = (choices[gi] || []).includes(ci);
+            return (
+              <label key={ci} className={`opt ${on ? 'on' : ''}`}>
+                <input type={g.max === 1 ? 'radio' : 'checkbox'} name={`g${gi}`} checked={on} onChange={() => toggle(gi, ci)} onClick={() => g.max === 1 && !g.required && on && toggle(gi, ci)} />
+                <span className="grow">{c.name}</span>
+                {c.price > 0 && <span className="muted">+{baht(c.price)}</span>}
+              </label>
+            );
+          })}
+        </fieldset>
+      ))}
+      <label className="field">
+        <span>หมายเหตุถึงครัว</span>
+        <input value={note} maxLength={200} placeholder="เช่น ไม่ใส่ผักชี" onChange={(e) => setNote(e.target.value)} />
+      </label>
     </Modal>
   );
 }
