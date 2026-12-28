@@ -214,13 +214,10 @@ const account = (work) => async (req, res) => {
 api.get('/staff/session', account(accounts.sessionInfo));
 api.post('/staff/sign-in', account(accounts.signInWithPassword));
 api.post('/staff/pin', account(accounts.signInWithPin));
-api.post('/staff/shared-pin', account(accounts.signInWithSharedPin));
 api.post('/staff/sign-out', account(accounts.signOut));
 api.post('/staff/setup', account(accounts.setUpOwner));
 api.post('/staff/link', account(accounts.linkInfo));
 api.post('/staff/link/password', account(accounts.usePasswordLink));
-// For pages that were opened before there were accounts.
-api.post('/staff/login', allow('kitchen'), (_req, res) => res.json({ ok: true }));
 
 // ---------- staff: kitchen ----------
 api.get('/staff/requests', forStaff('kitchen', openCalls));
@@ -505,7 +502,6 @@ admin.post('/staff/:id/secret', allow('staff'), account(accounts.renewSecret));
 admin.delete('/staff/:id', allow('staff'), account(accounts.removeStaff));
 admin.post('/devices', allow('staff'), account(accounts.bindDevice));
 admin.delete('/devices/:id', allow('staff'), account(accounts.removeDevice));
-admin.post('/shared-pin/close', allow('managers'), account(accounts.closeSharedPin));
 api.post('/staff/password', allow('kitchen'), account(accounts.changePassword));
 
 // ---------- the platform: all shops ----------
