@@ -51,7 +51,7 @@ function Gate({ title, app, onlyEmail, children }) {
       {app && <HomeScreenApp name={app} />}
       {!info && <div className="center-msg"><Loading error={error} onRetry={() => load()} /></div>}
       {info?.user && children({ me: info.user, info, logout, expired })}
-      {info && !info.user && <SignIn title={title} info={onlyEmail ? { ...info, device: null, shared_pin: false, setup: false } : info} why={why} onSignedIn={() => loadSession().then(setInfo)} />}
+      {info && !info.user && <SignIn title={title} info={onlyEmail ? { ...info, device: null, setup: false } : info} why={why} onSignedIn={() => loadSession().then(setInfo)} />}
     </>
   );
 }

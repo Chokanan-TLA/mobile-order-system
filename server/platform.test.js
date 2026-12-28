@@ -3,7 +3,7 @@
 import { before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { routers } from './app.js';
-import { device, person, session } from './testAccounts.js';
+import { device, person } from './testAccounts.js';
 import { base, newTable, order, sql } from './testing.js';
 
 const PASSWORD = 'ข้าวผัดกุ้ง-9';
@@ -226,19 +226,6 @@ test('somebody with a PIN in one shop is not let into another, also when they wo
   ok(await send(cook.cookie, 'GET', '/kitchen/orders', { shop: 'main' }));
 });
 
-test('the shared PIN is for the first shop only', async () => {
-  const shop = await open();
-  await sql('UPDATE shops SET shared_pin_closed_at = NULL');
-  const pin = { 'x-admin-pin': '1234' };
-  ok(await send('', 'GET', '/admin/tables', pin));
-  refused(await send('', 'GET', '/admin/tables', { ...pin, shop: shop.slug }), 401);
-  const cookie = await session({});
-  ok(await send(cookie, 'GET', '/admin/tables', { shop: 'main' }));
-  refused(await send(cookie, 'GET', '/admin/tables', { shop: shop.slug }), 403);
-  assert.deepEqual([(await session_('')).shared_pin, (await session_('', 'main')).shared_pin, (await session_('', shop.slug)).shared_pin], [true, true, false]);
-  await sql('UPDATE shops SET shared_pin_closed_at = now()');
-});
-
 test('a tablet shows its people only on the pages of its own shop', async () => {
   const shop = await open();
   await person({ role: 'cashier', name: 'คนร้านแรก' });
@@ -321,17 +308,15 @@ test('the owner of a suspended shop still gets its sales, and nobody changes any
   ok(await send(cook.cookie, 'GET', '/kitchen/orders'));
 });
 
-test('suspending the first shop also stops the shared PIN, but not the platform admin', async () => {
-  await sql('UPDATE shops SET shared_pin_closed_at = NULL WHERE id = 1');
+test('suspending the first shop does not stop the platform admin', async () => {
   const table = await newTable('โต๊ะร้านแรก');
   await order(table, 'น้ำเปล่า');
   ok(await suspend({ id: 1 }));
-  refused(await send(await session({}), 'GET', '/admin/tables'), 403);
-  refused(await send('', 'GET', '/admin/tables', { 'x-admin-pin': '1234' }), 403);
+  const manager = await person({ role: 'manager' });
+  refused(await send(manager.cookie, 'GET', '/admin/tables'), 403);
   ok(await asAdmin('GET', ''));
   ok(await suspend({ id: 1 }, 'active'));
-  ok(await send(await session({}), 'GET', '/admin/tables'));
-  await sql('UPDATE shops SET shared_pin_closed_at = now() WHERE id = 1');
+  ok(await send(manager.cookie, 'GET', '/admin/tables'));
 });
 
 test('the log shows who did what', async () => {

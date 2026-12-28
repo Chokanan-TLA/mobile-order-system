@@ -148,35 +148,13 @@ test('the kitchen staff have the kitchen screen and nothing else', async ({ page
   await expect(page.locator('.ticket', { hasText: 'ชาไทยเย็น' })).toHaveCount(0);
 });
 
-test.describe('while the shared PIN is open', () => {
-  test.beforeEach(({ site }) => site.query('UPDATE shops SET shared_pin_closed_at = NULL'));
-  test.afterEach(({ site }) => site.query('UPDATE shops SET shared_pin_closed_at = now()'));
-
-  test('a device that remembers the PIN stays signed in, but no longer keeps the PIN', async ({ page }) => {
-    await page.goto('/');
-    await page.evaluate(() => localStorage.setItem('staff-pin', '1234'));
-    await page.goto('/admin');
-    await expect(tabs(page)).toHaveText(['เมนู', 'หมวดหมู่', 'โต๊ะ', 'ยอดขาย', 'ตั้งค่า']);
-    expect(await page.evaluate(() => localStorage.getItem('staff-pin'))).toBeNull();
-    await page.reload();
-    await expect(tabs(page)).toHaveCount(5);
-  });
-
-  test('people sign in with it until the owner closes it', async ({ page, context }) => {
-    await page.goto('/kitchen');
-    await page.getByLabel('PIN พนักงาน').fill('1234');
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { name: 'ครัว' })).toBeVisible();
-
-    const owner = await context.browser().newPage();
-    await openAdmin(owner, new URL('/admin/staff', page.url()).href);
-    await owner.getByRole('button', { name: 'ปิด PIN เดิม' }).click();
-    await owner.getByRole('dialog').getByRole('button', { name: 'ปิด PIN เดิม' }).click();
-    await expect(owner.getByRole('button', { name: 'ปิด PIN เดิม' })).toHaveCount(0);
-    await owner.close();
-    await expect(page.getByLabel('อีเมล')).toBeVisible({ timeout: 8000 });
-    await expect(page.getByLabel('PIN พนักงาน')).toHaveCount(0);
-  });
+test('a device that still remembers the shared PIN forgets it, and asks for an account', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('staff-pin', '1234'));
+  await page.goto('/admin');
+  await expect(page.getByLabel('อีเมล')).toBeVisible();
+  await expect(page.getByLabel('PIN พนักงาน')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('staff-pin'))).toBeNull();
 });
 
 test('the first owner makes an account with the setup code', async ({ page, site }) => {

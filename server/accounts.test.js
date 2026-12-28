@@ -35,56 +35,53 @@ const refused = ({ status, body }, expected) => { assert.equal(status, expected,
 
 let count = 0;
 const email = () => `person${++count}@example.com`;
-const setSharedPin = (open) => sql(`UPDATE shops SET shared_pin_closed_at = ${open ? 'NULL' : 'now()'} WHERE id = 1`);
 beforeEach(() => sql('DELETE FROM sign_in_tries'));
 
 // ---------- rights ----------
 // Who may do what, as in the plan that the owner agreed to. O M C K = owner,
-// manager, cashier, kitchen; S = the shared PIN.
+// manager, cashier, kitchen.
 const RIGHTS = {
-  'GET /staff/requests': 'OMCKS',
-  'PATCH /staff/requests/:id': 'OMCKS',
-  'POST /staff/orders/ack': 'OMCKS',
-  'GET /kitchen/orders': 'OMCKS',
-  'GET /kitchen/live': 'OMCKS',
-  'PATCH /orders/:id/status': 'OMCKS',
-  'POST /staff/login': 'OMCKS',
+  'GET /staff/requests': 'OMCK',
+  'PATCH /staff/requests/:id': 'OMCK',
+  'POST /staff/orders/ack': 'OMCK',
+  'GET /kitchen/orders': 'OMCK',
+  'GET /kitchen/live': 'OMCK',
+  'PATCH /orders/:id/status': 'OMCK',
   'POST /staff/password': 'OM', // the others have no password
-  'GET /admin/live': 'OMCS',
-  'GET /admin/menu': 'OMCS',
-  'GET /admin/categories': 'OMCS',
-  'PATCH /admin/items/:id/available': 'OMCS',
-  'GET /admin/tables': 'OMCS',
-  'GET /admin/tables/:id/bill': 'OMCS',
-  'POST /admin/tables/:id/checkout': 'OMCS',
-  'POST /admin/tables/:id/clear': 'OMCS', // a table without unpaid orders, see below
-  'POST /admin/tables/:id/ack': 'OMCS',
-  'GET /admin/bills': 'OMCS',
-  'GET /admin/bills/:id': 'OMCS',
-  'POST /admin/bills/:id/void': 'OMS',
-  'POST /admin/categories': 'OMS',
-  'PUT /admin/categories/:id': 'OMS',
-  'DELETE /admin/categories/:id': 'OMS',
-  'POST /admin/items': 'OMS',
-  'PUT /admin/items/:id': 'OMS',
-  'PUT /admin/menu-order': 'OMS',
-  'DELETE /admin/items/:id': 'OMS',
-  'POST /admin/tables': 'OMS',
-  'PUT /admin/tables/:id': 'OMS',
-  'POST /admin/tables/:id/regenerate': 'OMS',
-  'DELETE /admin/tables/:id': 'OMS',
-  'GET /admin/reports/sales': 'OMS',
-  'GET /admin/settings': 'OS',
-  'PUT /admin/settings': 'OS',
+  'GET /admin/live': 'OMC',
+  'GET /admin/menu': 'OMC',
+  'GET /admin/categories': 'OMC',
+  'PATCH /admin/items/:id/available': 'OMC',
+  'GET /admin/tables': 'OMC',
+  'GET /admin/tables/:id/bill': 'OMC',
+  'POST /admin/tables/:id/checkout': 'OMC',
+  'POST /admin/tables/:id/clear': 'OMC', // a table without unpaid orders, see below
+  'POST /admin/tables/:id/ack': 'OMC',
+  'GET /admin/bills': 'OMC',
+  'GET /admin/bills/:id': 'OMC',
+  'POST /admin/bills/:id/void': 'OM',
+  'POST /admin/categories': 'OM',
+  'PUT /admin/categories/:id': 'OM',
+  'DELETE /admin/categories/:id': 'OM',
+  'POST /admin/items': 'OM',
+  'PUT /admin/items/:id': 'OM',
+  'PUT /admin/menu-order': 'OM',
+  'DELETE /admin/items/:id': 'OM',
+  'POST /admin/tables': 'OM',
+  'PUT /admin/tables/:id': 'OM',
+  'POST /admin/tables/:id/regenerate': 'OM',
+  'DELETE /admin/tables/:id': 'OM',
+  'GET /admin/reports/sales': 'OM',
+  'GET /admin/settings': 'O',
+  'PUT /admin/settings': 'O',
   'GET /admin/staff': 'OM',
   'POST /admin/staff': 'OM',
   'POST /admin/staff/:id/secret': 'OM',
   'DELETE /admin/staff/:id': 'OM',
   'POST /admin/devices': 'OM',
   'DELETE /admin/devices/:id': 'OM',
-  'POST /admin/shared-pin/close': 'O',
 };
-const OPEN = ['session', 'sign-in', 'pin', 'shared-pin', 'sign-out', 'setup', 'link', 'link/password'].map((path) => `/staff/${path}`);
+const OPEN = ['session', 'sign-in', 'pin', 'sign-out', 'setup', 'link', 'link/password'].map((path) => `/staff/${path}`);
 
 test('every address for staff is in the list of rights', () => {
   const addresses = Object.entries(routers).flatMap(([start, router]) => router.stack.filter((l) => l.route)
@@ -94,8 +91,7 @@ test('every address for staff is in the list of rights', () => {
 });
 
 test('every role can do what it may, and nothing else', async () => {
-  await setSharedPin(true);
-  const people = { S: await session({}) };
+  const people = {};
   for (const role of ['owner', 'manager', 'cashier', 'kitchen']) {
     people[role[0].toUpperCase()] = (await person({ role, password: PASSWORD })).cookie;
   }
@@ -106,8 +102,7 @@ test('every role can do what it may, and nothing else', async () => {
       // About things that do not exist, so that nothing changes on the way.
       const { status } = await new Browser(cookie).send(method, path.replace(':id', '999999'), method === 'GET' ? undefined : {});
       if (may.includes(who)) assert.ok(![401, 403, 500].includes(status), `${who} may ${address}: ${status}`);
-      else assert.ok(status === 403 || (status === 401 && who === 'S'), `${who} may not ${address}: ${status}`);
-      if (address === 'POST /admin/shared-pin/close') await setSharedPin(false);
+      else assert.equal(status, 403, `${who} may not ${address}`);
     }
   }
 });
@@ -416,40 +411,31 @@ test('what is done with accounts is written down, without the secrets', async ()
   assert.ok(!JSON.stringify(log).includes(manager.link) && !JSON.stringify(log).includes(cashier.pin));
 });
 
-// ---------- the shared PIN ----------
-test('the shared PIN works as before until the owner closes it, but makes no accounts', async () => {
-  await setSharedPin(true);
-  const withPin = (method, path, pin, body) => new Browser().send(method, path, body, { 'x-admin-pin': pin });
-  // A page that was opened before there were accounts sends it every time.
-  ok(await withPin('GET', '/admin/live', '1234'));
-  refused(await withPin('GET', '/admin/live', '1235'), 401);
-  refused(await withPin('GET', '/admin/staff', '1234'), 403);
-  refused(await withPin('POST', '/admin/staff', '1234', { name: 'แฝง', role: 'owner', email: email() }), 403);
-  refused(await withPin('POST', '/admin/shared-pin/close', '1234', {}), 403);
-
-  const browser = new Browser();
-  refused(await browser.post('/staff/shared-pin', { pin: 'x' }), 401);
-  refused(await browser.post('/staff/shared-pin', {}), 401);
-  ok(await browser.post('/staff/shared-pin', { pin: '1234' }));
-  const user = await browser.who();
-  assert.deepEqual([user.role, user.id, user.can.includes('staff'), user.can.includes('settings')], ['shared', null, false, true]);
-
-  const owner = new Browser((await person({ role: 'owner' })).cookie);
-  assert.equal(ok(await owner.get('/admin/staff')).shared_pin, true);
-  ok(await owner.post('/admin/shared-pin/close'));
-  assert.equal(await browser.who(), null);
-  refused(await withPin('GET', '/admin/live', '1234'), 401);
-  refused(await browser.post('/staff/shared-pin', { pin: '1234' }), 401);
-  assert.equal((await browser.get('/staff/session')).body.shared_pin, false);
-});
-
-test('ADMIN_PIN is the shared PIN when it is set', async () => {
-  await setSharedPin(true);
-  process.env.ADMIN_PIN = '998877';
-  refused(await new Browser().post('/staff/shared-pin', { pin: '1234' }), 401);
-  ok(await new Browser().post('/staff/shared-pin', { pin: '998877' }));
-  delete process.env.ADMIN_PIN;
-  await setSharedPin(false);
+// ---------- the PIN that everybody shared ----------
+test('the PIN that everybody shared opens nothing any more, also where it was never closed', async () => {
+  const { ADMIN_PIN } = process.env;
+  await sql('UPDATE shops SET shared_pin_closed_at = NULL WHERE id = 1');
+  try {
+    for (const set of [undefined, '998877']) {
+      if (set) process.env.ADMIN_PIN = set;
+      for (const pin of ['1234', '998877']) {
+        for (const path of ['/admin/live', '/kitchen/orders', '/admin/staff']) {
+          refused(await new Browser().send('GET', path, undefined, { 'x-admin-pin': pin }), 401);
+        }
+        const browser = new Browser();
+        refused(await browser.post('/staff/shared-pin', { pin }), 404);
+        assert.equal(await browser.who(), null);
+      }
+    }
+    // Somebody who signed in with it before.
+    const before = new Browser(await session({}));
+    assert.equal(await before.who(), null);
+    refused(await before.get('/kitchen/orders'), 401);
+  } finally {
+    delete process.env.ADMIN_PIN;
+    if (ADMIN_PIN !== undefined) process.env.ADMIN_PIN = ADMIN_PIN;
+    await sql('UPDATE shops SET shared_pin_closed_at = now() WHERE id = 1');
+  }
 });
 
 // ---------- the first owner ----------

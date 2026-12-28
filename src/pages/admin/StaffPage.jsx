@@ -67,12 +67,6 @@ export default function StaffPage() {
     const ok = await confirmDialog('พนักงานที่ใช้เครื่องนี้อยู่จะถูกออกจากระบบ และเข้าด้วย PIN บนเครื่องนี้ไม่ได้อีก', { title: `เลิกผูก "${d.name}"?`, danger: true, okText: 'เลิกผูก' });
     if (ok) send(`devices/${d.id}`, 'DELETE', undefined, `เลิกผูก "${d.name}" แล้ว`);
   };
-  const closeSharedPin = async () => {
-    const ok = await confirmDialog(
-      'ทุกเครื่องที่เข้าด้วย PIN เดิมจะถูกออกจากระบบทันที และเปิดกลับจากหน้านี้ไม่ได้\n\nก่อนปิด ให้เพิ่มพนักงานครบทุกคนและผูกเครื่องที่ใช้ในร้านแล้ว',
-      { title: 'ปิด PIN เดิมของร้าน?', danger: true, okText: 'ปิด PIN เดิม' });
-    if (ok) send('shared-pin/close', 'POST', undefined, 'ปิด PIN เดิมแล้ว');
-  };
 
   return (
     <>
@@ -80,14 +74,6 @@ export default function StaffPage() {
         <h2>พนักงาน ({data.people.length})</h2>
         <Button kind="primary" icon="plus" onClick={() => setAdding(true)}>เพิ่มพนักงาน</Button>
       </div>
-
-      {data.shared_pin && (
-        <section className="card settings-card">
-          <h3>PIN เดิมของร้านยังเปิดอยู่</h3>
-          <p className="muted small">ใครที่รู้ PIN เดิมยังเข้าครัวและหลังร้านได้ เมื่อเพิ่มพนักงานและผูกเครื่องครบแล้ว ให้เจ้าของร้านปิด PIN เดิม</p>
-          {isManager && <div><Button onClick={closeSharedPin}>ปิด PIN เดิม</Button></div>}
-        </section>
-      )}
 
       <ul className="item-list" aria-label="รายชื่อพนักงาน">
         {data.people.map((p) => (

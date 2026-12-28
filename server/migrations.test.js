@@ -183,7 +183,7 @@ test('only a new installation starts with the sample menu, not another shop or o
   await migrate(oldest.client);
   assert.deepEqual(await count(oldest), [{ categories: 1, items: 1, tables: 1 }]);
 
-  // The shared PIN goes on where people use it, and never starts in a new installation.
+  // The version before still lets the shared PIN in where it was not closed, but not in a new installation.
   const sharedPin = async (db) => (await db.rows('SELECT shared_pin_closed_at IS NULL AS open FROM shops WHERE id = 1'))[0].open;
   assert.deepEqual([await sharedPin(fresh), await sharedPin(emptied), await sharedPin(oldest)], [false, true, true]);
 });
