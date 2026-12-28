@@ -280,7 +280,8 @@ export const MIGRATIONS = [
     id: '009-accounts',
     busy: ['shops'],
     sql: [
-      // The PIN that everybody shared works until the owner closes it.
+      // When the owner closed the PIN that everybody shared. Nothing reads it since that
+      // PIN is gone, but the version before still does: a shop without it would open again.
       'ALTER TABLE shops ADD COLUMN shared_pin_closed_at TIMESTAMPTZ',
       // Computers and tablets of a shop, where people sign in with their PIN.
       `CREATE TABLE devices (
@@ -293,7 +294,7 @@ export const MIGRATIONS = [
         last_used_at TIMESTAMPTZ,
         UNIQUE (shop_id, id)
       )`,
-      // id = hash of the secret in the cookie. user_id NULL = the shared PIN.
+      // id = hash of the secret in the cookie. user_id NULL = the old shared PIN, signs nobody in.
       // Whoever leaves the shop is signed out with it, and a device as well.
       `CREATE TABLE sessions (
         id TEXT PRIMARY KEY,
@@ -378,7 +379,7 @@ export async function migrate(client) {
     // Only a new installation, never a shop that has emptied its menu.
     if (!done.size && await isEmpty(db)) {
       await addSampleMenu(db, FIRST_SHOP);
-      // Nobody uses the shared PIN there yet, so it starts without one.
+      // For the version before, see shared_pin_closed_at above.
       await db.query('UPDATE shops SET shared_pin_closed_at = now()');
     }
   });

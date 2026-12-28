@@ -5,15 +5,15 @@ import { ROLE_LABEL } from '../session.js';
 import Button from './Button.jsx';
 import PasswordField from './PasswordField.jsx';
 
-// The ways to sign in: a PIN of one's own on a device of the shop, an email
-// address with a password, and until the owner closes it the PIN everybody shares.
-const WAYS = { people: 'เข้าด้วยชื่อและ PIN', email: 'เข้าด้วยอีเมล', shared: 'เข้าด้วย PIN ร้านแบบเดิม' };
+// The ways to sign in: a PIN of one's own on a device of the shop, or an email
+// address with a password.
+const WAYS = { people: 'เข้าด้วยชื่อและ PIN', email: 'เข้าด้วยอีเมล' };
 
 // `info` is what the server says about this browser (session.js).
 export default function SignIn({ title, info, why, onSignedIn }) {
-  const { device, shared_pin: sharedPin, setup } = info;
-  const open = [device && 'people', 'email', sharedPin && 'shared'].filter(Boolean);
-  const [way, setWay] = useState(device ? 'people' : sharedPin ? 'shared' : 'email');
+  const { device, setup } = info;
+  const open = device ? ['people', 'email'] : ['email'];
+  const [way, setWay] = useState(open[0]);
   const [error, setError] = useState(why);
   const [checking, setChecking] = useState(false);
 
@@ -29,7 +29,7 @@ export default function SignIn({ title, info, why, onSignedIn }) {
       throw e;
     }
   };
-  const Way = { people: People, email: Email, shared: SharedPin }[way];
+  const Way = { people: People, email: Email }[way];
 
   return (
     <div className="center-msg">
@@ -67,15 +67,6 @@ function PinForm({ label, checking, error, onSubmit }) {
       {error}
       <Button kind="primary" type="submit" className="block" loading={checking}>เข้าสู่ระบบ</Button>
     </form>
-  );
-}
-
-function SharedPin({ checking, error, signIn }) {
-  return (
-    <>
-      <p className="muted">ใส่ PIN พนักงาน</p>
-      <PinForm label="PIN พนักงาน" checking={checking} error={error} onSubmit={(pin) => signIn('shared-pin', { pin })} />
-    </>
   );
 }
 

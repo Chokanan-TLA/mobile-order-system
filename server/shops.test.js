@@ -116,8 +116,6 @@ const THIS_YEAR = new Date().getFullYear();
 
 const CASES = {
   'GET /health': NOT_OF_A_SHOP,
-  'POST /staff/login': NOT_OF_A_SHOP,
-  'POST /staff/shared-pin': NOT_OF_A_SHOP, // the first shop only, see accounts.test.js
   'POST /staff/setup': NOT_OF_A_SHOP, // the first shop only, see accounts.test.js
   'GET /images/:id': NOT_OF_A_SHOP, // whoever knows the address, like any picture on the web
   // All shops together, see platform.test.js.
@@ -191,7 +189,6 @@ const CASES = {
     assert.deepEqual(await sql('SELECT shop_id FROM devices WHERE name LIKE $1', [`ผูกใหม่ ${count} %`]), [{ shop_id: mine.shop.id }]);
   },
   'DELETE /admin/devices/:id': about('tablet'),
-  'POST /admin/shared-pin/close': async (mine, _theirs, method, path) => { await done(as(mine.shop, method, path)); },
 
   'GET /staff/requests': shows(() => '/staff/requests'),
   'PATCH /staff/requests/:id': about('call', {}),
@@ -357,7 +354,7 @@ test('without a shop there is nothing to see, and the next request does not inhe
   for (const nobody of [undefined, null, 0, -1, NaN, 1.5, '1', "1'; DROP TABLE orders"]) await assert.rejects(inShop(nobody, () => {}), /Not a shop/);
 });
 
-const WITHOUT_SESSION = ['session', 'sign-in', 'sign-out', 'pin', 'shared-pin', 'setup', 'link', 'link/password'].map((path) => `/staff/${path}`);
+const WITHOUT_SESSION = ['session', 'sign-in', 'sign-out', 'pin', 'setup', 'link', 'link/password'].map((path) => `/staff/${path}`);
 test('staff who are not signed in get nothing, whatever shop they ask for', async () => {
   const { table: t, item } = await thingsOf(SECOND);
   for (const [address, check] of Object.entries(CASES)) {

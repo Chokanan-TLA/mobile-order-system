@@ -8,7 +8,7 @@ import { httpError } from './pricing.js';
 import { FIRST_SHOP } from './schema.js';
 import { hashOf, matches, newPin, newSecret, sameSecret, slowHash } from './secrets.js';
 import { loadSettings } from './settings.js';
-import { askedShop, hoursOf, isSharedPin, refuse, WITH_PASSWORD, whoIs } from './staff.js';
+import { askedShop, hoursOf, refuse, WITH_PASSWORD, whoIs } from './staff.js';
 import { addressOf, countTry, forgetTries } from './tries.js';
 import { emailError, passwordError } from '../shared/password.js';
 
@@ -80,7 +80,7 @@ export async function sessionInfo(req) {
     // null when there is no such shop, or this person has no business there.
     shop: who && (who.role || who.viewing) ? { slug: who.slug, name: await shopName(who.shopId), suspended: who.suspended } : null,
     home: who && who.homeSlug,
-    shops: who?.userId ? await shopsOf(who.userId) : [],
+    shops: who ? await shopsOf(who.userId) : [],
     unknown_shop: Boolean(slug && !asked),
     // Only a device of the shop shows who works there.
     device: here && {
@@ -90,10 +90,9 @@ export async function sessionInfo(req) {
         `SELECT u.id, u.name, m.role FROM shop_members m JOIN users u ON u.id = m.user_id
          WHERE m.shop_id = $1 AND m.role = ANY($2::text[]) ORDER BY u.name, u.id`, [here.shop_id, WITH_PIN])).rows,
     },
-    shared_pin: atFirst && (await query('SELECT shared_pin_closed_at IS NULL AS open FROM shops WHERE id = $1', [FIRST_SHOP])).rows[0].open,
     setup: atFirst && await canSetUp(),
     // Whether they can make themselves the platform admin (claim in platform.js).
-    claim: Boolean(who?.userId) && codeIsSet() && await mayClaim({ query }, who.userId),
+    claim: Boolean(who) && codeIsSet() && await mayClaim({ query }, who.userId),
   };
 }
 export const mayClaim = async (db, userId) => (await db.query(
@@ -142,12 +141,6 @@ export async function signInWithPin(req, res) {
   await signIn(req, res, { shopId: device.shop_id, userId: member.user_id, deviceId: device.id });
 }
 const pinTries = (shopId, userId) => `pin:${shopId}:${userId}`;
-
-// The PIN that everybody shares, until the owner closes it.
-export async function signInWithSharedPin(req, res) {
-  if (!(await isSharedPin(text(req.body?.pin, 100)))) throw httpError(401, 'PIN ไม่ถูกต้อง');
-  await signIn(req, res, { shopId: FIRST_SHOP });
-}
 
 // ---------- the first owner ----------
 // Whoever can set OWNER_SETUP_CODE where the server runs owns the shop. It works
@@ -271,12 +264,10 @@ export async function listStaff(req) {
      FROM shop_members m JOIN users u ON u.id = m.user_id WHERE m.shop_id = $1
      ORDER BY array_position(ARRAY['owner', 'manager', 'cashier', 'kitchen'], m.role), u.name, u.id`, [shopId, WITH_PASSWORD]);
   const { rows: devices } = await query('SELECT id, name, created_at, last_used_at, token_hash FROM devices WHERE shop_id = $1 ORDER BY name, id', [shopId]);
-  const { rows: [shop] } = await query('SELECT id = $2 AND shared_pin_closed_at IS NULL AS shared_pin FROM shops WHERE id = $1', [shopId, FIRST_SHOP]);
   const here = hashOf(cookieOf(req, DEVICE));
   return {
     people: people.map((p) => ({ ...p, me: p.id === userId })),
     devices: devices.map(({ token_hash, ...d }) => ({ ...d, here: token_hash === here })),
-    shared_pin: shop.shared_pin,
   };
 }
 
@@ -360,11 +351,4 @@ export const removeDevice = (req) => changePeople(req, async (db, shopId) => {
   const device = await freeDevice(db, req, Number(req.params.id));
   if (!device) throw httpError(404, 'ไม่พบเครื่องนี้');
   await note(db, shopId, req.staff.userId, 'device.removed', { device_id: device.id, name: device.name });
-});
-
-// ---------- the shared PIN ----------
-export const closeSharedPin = (req) => changePeople(req, async (db, shopId) => {
-  await db.query('UPDATE shops SET shared_pin_closed_at = COALESCE(shared_pin_closed_at, now()) WHERE id = $1', [shopId]);
-  await db.query('DELETE FROM sessions WHERE shop_id = $1 AND user_id IS NULL', [shopId]);
-  await note(db, shopId, req.staff.userId, 'shared_pin.closed');
 });
