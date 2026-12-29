@@ -240,6 +240,9 @@ span.logo { display: grid; place-items: center; background: var(--brand); color:
 .pin-box .pin { width: 100%; font-size: var(--text-xl); text-align: center; letter-spacing: .3em; }
 .people-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); margin: 0; }
 .people-pick .btn { justify-content: flex-start; min-width: 0; text-align: left; }
+.not-bound { display: grid; gap: var(--space-md); text-align: left; }
+.not-bound > * { margin: 0; }
+.not-bound ol { display: grid; gap: var(--space-sm); padding-left: var(--space-xl); }
 .other-ways { display: grid; padding-top: var(--space-sm); border-top: 1px solid var(--line); }
 
 /* ---------- customer ---------- */

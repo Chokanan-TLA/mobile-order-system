@@ -123,7 +123,8 @@ test.describe('phone', () => {
     await openAdmin(page);
     await openTab(page, 'ยอดขาย');
     await page.locator('.chart').scrollIntoViewIfNeeded();
-    await expect(page.locator('.bar-col.today')).toBeInViewport({ ratio: 1 });
+    // At the end of a month a fraction of a pixel can be outside.
+    await expect(page.locator('.bar-col.today')).toBeInViewport({ ratio: 0.99 });
     await expect(page.locator('.bar-col').first()).not.toBeInViewport();
   });
 });

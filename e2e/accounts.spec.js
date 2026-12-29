@@ -47,6 +47,11 @@ test('from a new cashier to a tablet where they sign in with their own PIN', asy
   await dialog.getByRole('button', { name: 'ตกลง' }).click();
   await expect(page.locator('.device-list li')).toContainText(['เครื่องนี้']);
   await signOut(page);
+  // It stays the shop's, on every page where a PIN is of use.
+  for (const path of ['/kitchen', '/s/main/kitchen', '/s/main/admin', '/admin']) {
+    await page.goto(path);
+    await expect(page.locator('.people-pick').getByRole('button', { name: /น้องก้อย/ }), path).toBeVisible();
+  }
 
   await page.locator('.people-pick').getByRole('button', { name: /น้องก้อย/ }).click();
   await page.getByLabel('PIN ของ น้องก้อย').fill('000000');
@@ -60,6 +65,7 @@ test('from a new cashier to a tablet where they sign in with their own PIN', asy
   // Taking the device back signs the cashier out within moments.
   const owner = await context.browser().newPage();
   await openAdmin(owner, new URL('/admin/staff', page.url()).href);
+  await expect(owner.getByText('เบราว์เซอร์ที่คุณใช้อยู่ตอนนี้ยังไม่ได้ผูก')).toBeVisible();
   await owner.getByRole('button', { name: 'เลิกผูก แท็บเล็ตหน้าร้าน' }).click();
   await owner.getByRole('dialog').getByRole('button', { name: 'เลิกผูก' }).click();
   await expect(owner.locator('.device-list')).toHaveCount(0);
@@ -193,6 +199,9 @@ for (const [width, height] of [[360, 740], [375, 812], [768, 1024], [1024, 768],
     await page.goto('/admin');
     await expect(signIn(page)).toBeVisible();
     await check('email');
+    await page.getByRole('button', { name: 'เข้าด้วยชื่อและ PIN' }).click();
+    await expect(page.getByText('เครื่องนี้ยังไม่ได้ผูกกับร้าน')).toBeVisible();
+    await check('not bound');
     const tablet = await site.device({ name: 'แท็บเล็ตหน้าร้านโซนริมน้ำชั้นสอง' });
     await useCookie(page, tablet.cookie);
     await page.reload();
@@ -203,6 +212,7 @@ for (const [width, height] of [[360, 740], [375, 812], [768, 1024], [1024, 768],
 
     await openAdmin(page, '/admin/staff');
     await expect(page.locator('.device-list')).toBeVisible();
+    await expect(page.getByText('เบราว์เซอร์ที่คุณใช้อยู่ตอนนี้ยังไม่ได้ผูก')).toHaveCount(0);
     await check('staff');
     await page.getByRole('button', { name: 'เพิ่มพนักงาน' }).click();
     await page.getByLabel('หน้าที่').selectOption('ผู้จัดการ');

@@ -107,6 +107,7 @@ export default function StaffPage() {
           <Button icon="phone" onClick={bind}>{data.devices.some((d) => d.here) ? 'ผูกเครื่องนี้ใหม่' : 'ผูกเครื่องนี้'}</Button>
         </div>
         <p className="muted small">แคชเชียร์และครัวเข้าด้วย PIN ของตัวเองได้เฉพาะบนเครื่องที่ผูกไว้ ให้เปิดหน้านี้บนเครื่องนั้นแล้วกด &quot;ผูกเครื่องนี้&quot;</p>
+        {data.devices.length > 0 && !data.devices.some((d) => d.here) && <p className="small">เบราว์เซอร์ที่คุณใช้อยู่ตอนนี้ยังไม่ได้ผูก</p>}
         {data.devices.length > 0 && (
           <ul className="plain device-list" aria-label="เครื่องที่ผูกไว้">
             {data.devices.map((d) => (
