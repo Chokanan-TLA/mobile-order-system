@@ -65,7 +65,7 @@ test('the kitchen and the back office can be put on the home screen, each as an 
 test('the kitchen links back to the back office', async ({ page }) => {
   await openAdmin(page, '/admin/tables');
   await page.getByRole('link', { name: 'จอครัว' }).click();
-  await expect(page.getByRole('heading', { name: 'ครัว' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'ครัว', level: 1 })).toBeVisible();
   await page.getByRole('link', { name: 'กลับหลังร้าน' }).click();
   await expect(page).toHaveURL(/\/admin\/menu$/);
 });
