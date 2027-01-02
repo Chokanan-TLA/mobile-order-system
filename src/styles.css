@@ -410,6 +410,7 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
 .sold-out .toggle .toggle-text { color: var(--danger); }
 .stock-left { min-width: 110px; text-align: right; white-space: nowrap; }
 .stock-left strong { font-size: var(--text-lg); font-weight: var(--amount); }
+.lockable:disabled { border-color: var(--line); background: var(--soft); color: var(--muted); cursor: not-allowed; }
 .amount { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-md); min-width: 0; margin: 0; padding: 0; border: 0; }
 .amount legend { padding: 0 0 var(--space-xs); color: var(--muted); font-size: var(--text-sm); font-weight: var(--label); }
 .amount > [role=status] { flex-basis: 100%; }

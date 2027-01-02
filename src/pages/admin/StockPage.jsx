@@ -36,27 +36,39 @@ function Left({ item }) {
 export default function StockPage() {
   const { reload: reloadLive } = useAdmin(); // the number on the tab
   const { data: items, error, reload } = useLoad('/admin/stock');
+  const { data: retired, reload: reloadRetired } = useLoad('/admin/stock?retired=1');
   const { data: menu } = useLoad('/admin/menu'); // for choosing the dishes
   const [text, setText] = useState('');
-  const [group, setGroup] = useState('all');
+  const [chosen, setGroup] = useState('all');
   const [open, setOpen] = useState(null); // { edit | change | history: item }
-  if (!items || !menu) return <><h2>สต็อก</h2><Loading error={error} onRetry={reload}><Skeleton className="item-list" count={7} height={74} /></Loading></>;
+  if (!items || !retired || !menu) return <><h2>สต็อก</h2><Loading error={error} onRetry={reload}><Skeleton className="item-list" count={7} height={74} /></Loading></>;
 
   const close = () => setOpen(null);
-  const refresh = () => { close(); reload(); reloadLive(); };
-  const remove = async (item) => {
+  const refresh = () => { close(); reload(); reloadRetired(); reloadLive(); };
+  const retire = async (item) => {
     try {
       await api(`/admin/stock/${item.id}`, { method: 'DELETE' });
-      toast(`ลบ "${item.name}" แล้ว`);
+      toast(`เลิกใช้ "${item.name}" แล้ว`);
     } catch (e) {
-      alertDialog(e.message, { title: 'ลบไม่สำเร็จ' });
+      alertDialog(e.message, { title: 'เลิกใช้ไม่สำเร็จ' });
+    }
+    refresh();
+  };
+  const restore = async (item) => {
+    try {
+      await api(`/admin/stock/${item.id}/restore`, { method: 'POST' });
+      toast(`นำ "${item.name}" กลับมาใช้แล้ว`);
+    } catch (e) {
+      alertDialog(e.message, { title: 'นำกลับมาใช้ไม่สำเร็จ' });
     }
     refresh();
   };
 
   const wanted = text.trim().toLowerCase();
   const low = items.filter(isLow).length;
-  const shown = items.filter((i) => i.name.toLowerCase().includes(wanted) && (group === 'all' || (group === 'low' ? isLow(i) : i.category === group)));
+  const group = chosen === 'retired' && !retired.length ? 'all' : chosen; // the last one came back
+  const old = group === 'retired';
+  const shown = (old ? retired : items).filter((i) => i.name.toLowerCase().includes(wanted) && (group === 'all' || old || (group === 'low' ? isLow(i) : i.category === group)));
   const groups = STOCK_GROUPS.map((name) => ({ name, items: shown.filter((i) => i.category === name) })).filter((g) => g.items.length);
 
   return (
@@ -68,7 +80,7 @@ export default function StockPage() {
           <Button kind="primary" icon="plus" onClick={() => setOpen({ edit: newStockItem() })}>เพิ่มของ</Button>
         </div>
       </div>
-      {items.length > 0 && (
+      {items.length + retired.length > 0 && (
         <div className="toolbar">
           <label className="search">
             <Icon name="search" size={18} />
@@ -78,6 +90,7 @@ export default function StockPage() {
             <option value="all">ทุกกลุ่ม</option>
             <option value="low">ใกล้หมดและหมด</option>
             {STOCK_GROUPS.map((g) => <option key={g}>{g}</option>)}
+            {retired.length > 0 && <option value="retired">เลิกใช้แล้ว ({retired.length})</option>}
           </select>
         </div>
       )}
@@ -91,23 +104,25 @@ export default function StockPage() {
                 <div className="item-text">
                   <div className="row gap">
                     <strong className="one-line" title={item.name}>{item.name}</strong>
-                    {isLow(item) && <span className={`tag ${item.qty <= 0 ? 'void' : 'state-busy'}`}>{item.qty <= 0 ? 'หมด' : 'ใกล้หมด'}</span>}
+                    {old ? <span className="tag">เลิกใช้แล้ว</span> : isLow(item) && <span className={`tag ${item.qty <= 0 ? 'void' : 'state-busy'}`}>{item.qty <= 0 ? 'หมด' : 'ใกล้หมด'}</span>}
                   </div>
                   <div className="muted small one-line" title={usedIn(item)}>{usedIn(item)}</div>
-                  {item.last_in !== null && <div className="muted small one-line">รับเข้าล่าสุด {inPacks(item, item.last_in)} · {day(item.last_in_at)}</div>}
+                  {item.last_in !== null && <div className="muted small one-line">รับเข้าล่าสุด {inPacks(item.last_in_units, item.last_in)} · {day(item.last_in_at)}</div>}
                 </div>
                 <Left item={item} />
                 <div className="item-controls">
-                  <Button className="small" aria-label={`ปรับสต็อก ${item.name}`} onClick={() => setOpen({ change: item })}>ปรับสต็อก</Button>
+                  {old
+                    ? <Button className="small" aria-label={`นำ ${item.name} กลับมาใช้`} onClick={() => restore(item)}>นำกลับมาใช้</Button>
+                    : <Button className="small" aria-label={`ปรับสต็อก ${item.name}`} onClick={() => setOpen({ change: item })}>ปรับสต็อก</Button>}
                   <Button kind="ghost" className="small" aria-label={`ประวัติ ${item.name}`} onClick={() => setOpen({ history: item })}>ประวัติ</Button>
-                  <Button kind="ghost" icon="edit" className="small" aria-label={`แก้ไข ${item.name}`} onClick={() => setOpen({ edit: structuredClone(item) })}>แก้ไข</Button>
+                  {!old && <Button kind="ghost" icon="edit" className="small" aria-label={`แก้ไข ${item.name}`} onClick={() => setOpen({ edit: structuredClone(item) })}>แก้ไข</Button>}
                 </div>
               </li>
             ))}
           </ul>
         </section>
       ))}
-      {shown.length === 0 && (items.length ? (
+      {shown.length === 0 && (items.length || old ? (
         <div className="empty">
           <p className="muted">{group === 'low' && !wanted ? 'ไม่มีของที่ใกล้หมด' : 'ไม่พบของที่ตรงกับที่ค้นหา'}</p>
           <Button onClick={() => { setText(''); setGroup('all'); }}>แสดงทั้งหมด</Button>
@@ -118,7 +133,7 @@ export default function StockPage() {
           <p className="muted">กด "เพิ่มของ" เพื่อใส่ของที่อยากนับ เช่น ปลาเป็นตัว เบียร์เป็นลังและขวด หรือพริกเป็นกรัม</p>
         </div>
       ))}
-      {open?.edit && <StockEditor item={open.edit} dishes={menu.items} onClose={close} onSaved={refresh} onDelete={remove} onChangeAmount={(item) => setOpen({ change: item })} />}
+      {open?.edit && <StockEditor item={open.edit} dishes={menu.items} onClose={close} onSaved={refresh} onRetire={retire} onChangeAmount={(item) => setOpen({ change: item })} />}
       {open?.change && <StockChange item={open.change} onClose={close} onSaved={refresh} />}
       {open?.history && <StockHistory item={open.history} onClose={close} />}
     </>

@@ -386,6 +386,27 @@ export const MIGRATIONS = [
       ...['stock_items', 'stock_uses', 'stock_changes'].flatMap((table) => [...rowSecurity(table), `GRANT USAGE ON SEQUENCE ${table}_id_seq TO ${SHOP_ROLE}`]),
     ],
   },
+  {
+    // The history of the stock stays true: every line keeps the units of its moment,
+    // and things are retired instead of deleted. Goes live together with 011, so no
+    // version before it writes to these tables.
+    id: '012-stock-history',
+    busy: ['stock_items', 'stock_changes'],
+    sql: [
+      // unit_estimated: from before this, when only the units of today were known.
+      // details: what was edited, see changesOf in stock.js. More kinds: 'edit' | 'retire' | 'restore'.
+      `ALTER TABLE stock_changes ADD COLUMN unit TEXT, ADD COLUMN pack_name TEXT NOT NULL DEFAULT '', ADD COLUMN pack_size NUMERIC(12,3),
+        ADD COLUMN unit_estimated BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN details JSONB`,
+      `UPDATE stock_changes c SET unit = s.unit, pack_name = s.pack_name, pack_size = s.pack_size, unit_estimated = TRUE
+       FROM stock_items s WHERE s.shop_id = c.shop_id AND s.id = c.stock_item_id`,
+      'ALTER TABLE stock_changes ALTER COLUMN unit SET NOT NULL',
+      'ALTER TABLE stock_items ADD COLUMN retired_at TIMESTAMPTZ',
+      // Two people could save the same name at the same moment.
+      `UPDATE stock_items s SET name = s.name || ' (' || s.id || ')' WHERE EXISTS (
+         SELECT 1 FROM stock_items first WHERE first.shop_id = s.shop_id AND lower(first.name) = lower(s.name) AND first.id < s.id)`,
+      'CREATE UNIQUE INDEX stock_items_name_idx ON stock_items(shop_id, lower(name)) WHERE retired_at IS NULL',
+    ],
+  },
 ];
 
 const isEmpty = async (db) =>

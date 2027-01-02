@@ -7,7 +7,7 @@ import Switch from '../../components/Switch.jsx';
 import { toast } from '../../components/Toast.jsx';
 import { useFormErrors } from '../../useFormErrors.jsx';
 import { useUnsavedWarning } from '../../useUnsavedWarning.js';
-import { inPacks, inUnits, parseAmount, STOCK_GROUPS, stockItemErrors, totalOf } from '../../../shared/stock.js';
+import { inPacks, inUnits, parseAmount, repacked, STOCK_GROUPS, stockItemErrors, totalOf, unitLocked } from '../../../shared/stock.js';
 import AmountInput, { NO_AMOUNT } from './AmountInput.jsx';
 
 const UNITS = ['ขวด', 'กระป๋อง', 'ตัว', 'ชิ้น', 'ฟอง', 'กรัม', 'กก.', 'ลิตร', 'ถุง', 'แพ็ก'];
@@ -24,7 +24,7 @@ function choicesOf(dish, use) {
 }
 
 // Adds something to the stock, or changes what it is and which dishes use it.
-export default function StockEditor({ item, dishes, onClose, onSaved, onDelete, onChangeAmount }) {
+export default function StockEditor({ item, dishes, onClose, onSaved, onRetire, onChangeAmount }) {
   const [f, setF] = useState(() => ({ ...item, pack_size: item.pack_size ?? '', low_at: item.low_at || '' }));
   const [start] = useState(f);
   const [amount, setAmount] = useState(NO_AMOUNT);
@@ -40,6 +40,9 @@ export default function StockEditor({ item, dishes, onClose, onSaved, onDelete, 
   const setUse = (i, patch) => set({ uses: f.uses.map((u, n) => (n === i ? { ...u, ...patch } : u)) });
   const unit = f.unit.trim() || 'หน่วย';
   const size = parseAmount(f.pack_size);
+  const pack = { ...f, unit, pack_name: f.pack_name.trim(), pack_size: size || null };
+  const packDone = size > 1 ? pack.pack_name : !pack.pack_name && !String(f.pack_size).trim();
+  const newPack = f.id && packDone && (pack.pack_name !== item.pack_name || pack.pack_size !== item.pack_size) ? pack : null;
 
   const save = async (e) => {
     e.preventDefault();
@@ -54,8 +57,9 @@ export default function StockEditor({ item, dishes, onClose, onSaved, onDelete, 
       setSaving(false);
     }
   };
-  const remove = async () => {
-    if (await confirmDialog('จำนวนและประวัติของรายการนี้จะหายไปด้วย', { title: `ลบ "${item.name}" ออกจากสต็อก?`, danger: true, okText: 'ลบ' })) onDelete(item);
+  const retire = async () => {
+    const what = 'จะซ่อนจากรายการ ไม่ตัดสต็อกเมื่อลูกค้าสั่ง และไม่ปิดขายเมนู ยอดและประวัติยังอยู่ นำกลับมาใช้ได้ที่ตัวกรอง "เลิกใช้แล้ว"';
+    if (await confirmDialog(what, { title: `เลิกใช้ "${item.name}"?`, okText: 'เลิกใช้' })) onRetire(item);
   };
 
   return (
@@ -66,7 +70,7 @@ export default function StockEditor({ item, dishes, onClose, onSaved, onDelete, 
       onSubmit={save}
       footer={(
         <>
-          {f.id && <Button kind="ghost" icon="trash" onClick={remove}>ลบ</Button>}
+          {f.id && <Button kind="ghost" onClick={retire}>เลิกใช้</Button>}
           <Button onClick={close}>ยกเลิก</Button>
           <Button kind="primary" type="submit" loading={saving}>บันทึก</Button>
         </>
@@ -78,8 +82,9 @@ export default function StockEditor({ item, dishes, onClose, onSaved, onDelete, 
           <select value={f.category} onChange={(e) => set({ category: e.target.value })}>{STOCK_GROUPS.map((g) => <option key={g}>{g}</option>)}</select>
         </label>
         <label className="field"><span>นับเป็น *</span>
-          <input maxLength={60} list="stock-units" placeholder="เช่น ขวด ตัว กรัม" value={f.unit} {...errors.input('unit')} onChange={(e) => set({ unit: e.target.value })} />
+          <input className="lockable" maxLength={60} list="stock-units" placeholder="เช่น ขวด ตัว กรัม" disabled={f.unit_locked} value={f.unit} {...errors.input('unit')} onChange={(e) => set({ unit: e.target.value })} />
           <datalist id="stock-units">{UNITS.map((u) => <option key={u} value={u} />)}</datalist>
+          {f.unit_locked && <small className="muted small">{unitLocked(item)}</small>}
           {errors.message('unit')}
         </label>
         <div className="field">
@@ -92,6 +97,7 @@ export default function StockEditor({ item, dishes, onClose, onSaved, onDelete, 
             <span>{unit}</span>
           </div>
           <small className="muted small">ใช้แปลงหน่วยเท่านั้น ไม่ใช่จำนวนที่มีอยู่</small>
+          {newPack && <p className="amount-sum" role="status"><strong>{repacked(item, newPack)}</strong></p>}
           {errors.message('pack_name')}{errors.message('pack_size')}
         </div>
         {f.id ? (

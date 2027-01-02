@@ -136,6 +136,26 @@ test('a change that says which tables it touches leaves the others to the custom
   }
 });
 
+test('the history from before it kept units gets those of today, marked as a guess, and nothing is lost', async () => {
+  const db = await database();
+  await db.rows('CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+  for (const { id, sql } of MIGRATIONS.slice(0, MIGRATIONS.findIndex((m) => m.id === '012-stock-history'))) {
+    for (const statement of sql) await db.rows(statement);
+    await db.rows('INSERT INTO schema_migrations (id) VALUES ($1)', [id]);
+  }
+  const thing = (shop_id, name) => add(db, 'stock_items', { shop_id, name, category: 'ของสด', unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, qty: 5 });
+  await db.rows(`INSERT INTO shops (slug) VALUES ('second')`);
+  const ids = [await thing(1, 'Cola'), await thing(1, 'cola'), await thing(2, 'Cola')];
+  for (const [i, id] of ids.entries()) await add(db, 'stock_changes', { shop_id: i < 2 ? 1 : 2, stock_item_id: id, kind: 'in', change: 5, left_after: 5 });
+  await migrate(db.client);
+
+  assert.deepEqual(await db.rows('SELECT stock_item_id, unit, pack_name, pack_size::float8, unit_estimated, change::float8 FROM stock_changes ORDER BY id'),
+    ids.map((id) => ({ stock_item_id: id, unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, unit_estimated: true, change: 5 })));
+  // Two of the same name could not both stay; the other shop has nothing to do with it.
+  assert.deepEqual(await db.rows('SELECT name, qty::float8, retired_at FROM stock_items ORDER BY id'),
+    ['Cola', `cola (${ids[1]})`, 'Cola'].map((name) => ({ name, qty: 5, retired_at: null })));
+});
+
 test('a row that does not say whose it is cannot be saved', async () => {
   const db = await shopInUse();
   await migrate(db.client);

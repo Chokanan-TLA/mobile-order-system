@@ -1,6 +1,7 @@
 // What a shop has in stock, and what dishes take from it.
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { editLines, inPacks } from '../shared/stock.js';
 import { del, get, newTable, order, patch, post, put, setStatus, sql } from './testing.js';
 
 let table;
@@ -123,7 +124,7 @@ test('an order that is cancelled before the kitchen starts gives back what it to
   await setStatus(made, 'preparing');
   await setStatus(made, 'cancelled');
   assert.equal(await left(water), 8, 'what the kitchen made is gone');
-  assert.deepEqual((await get(`/admin/stock/${water}/moves`)).slice(0, 3).map((m) => [m.kind, m.change]), [['order', -2], ['return', 2], ['order', -2]]);
+  assert.deepEqual((await get(`/admin/stock/${water}/moves`)).slice(0, 4).map((m) => [m.kind, m.change]), [['order', -2], ['return', 2], ['edit', 0], ['order', -2]]);
 });
 
 test('clearing a table and cancelling a bill give back what was not started, paying keeps it', async () => {
@@ -166,14 +167,106 @@ test('the back office hears what is running out', async () => {
   assert.equal(await low(), 0);
 });
 
-test('deleting a dish or a thing in stock leaves the orders alone', async () => {
+test('deleting a dish and retiring a thing in stock leave the orders alone', async () => {
   const { body: item } = await post('/admin/items', { name: 'ของลองขาย', price: 10 });
   dish['ของลองขาย'] = item.id;
   const things = [await add('ก', 'ชิ้น', 5, [['ของลองขาย', 1]]), await add('ข', 'ชิ้น', 5, [['ของลองขาย', 1]])];
   const { body } = await buy(['ของลองขาย', 2]);
-  await del(`/admin/items/${item.id}`);
   await del(`/admin/stock/${things[1]}`);
+  await del(`/admin/items/${item.id}`);
   assert.equal((await setStatus(body, 'cancelled')).status, 200);
   assert.equal(await left(things[0]), 5);
-  assert.deepEqual(await sql('SELECT 1 FROM stock_uses'), []);
+  assert.equal((await retired()).find((i) => i.id === things[1]).qty, 5, 'also what is not used any more, for when it is again');
+  assert.deepEqual(await sql('SELECT 1 FROM stock_uses WHERE menu_item_id = $1', [item.id]), []);
+  const edit = (await get(`/admin/stock/${things[0]}/moves`)).find((m) => m.kind === 'edit');
+  assert.deepEqual([edit.details, edit.by_name], [{ uses: [[{ name: 'ของลองขาย', group: '', choice: '', qty: 1 }], []] }, 'owner']);
+});
+
+const retired = () => get('/admin/stock?retired=1');
+const PIECES = { name: 'ลูกชิ้น', unit: 'ชิ้น', pack_name: 'กล่อง', pack_size: 10 };
+
+test('the unit stays what it is, and another size of the pack changes neither the amount nor the history', async () => {
+  const id = await add('ลูกชิ้น', 'ชิ้น', 23, [], PIECES);
+  await change(id, 'out', 19);
+  const refused = await put(`/admin/stock/${id}`, { ...PIECES, unit: 'กรัม', pack_size: 4 });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /เปลี่ยนหน่วย "ชิ้น" ไม่ได้.*เพิ่มเป็นรายการใหม่/);
+
+  const { status, body } = await put(`/admin/stock/${id}`, { ...PIECES, pack_size: 4 });
+  assert.deepEqual([status, body.qty, body.unit, body.pack_size], [200, 4, 'ชิ้น', 4]);
+  const moves = await get(`/admin/stock/${id}/moves`);
+  assert.deepEqual(moves.map((m) => [m.kind, inPacks(m, m.change), inPacks(m, m.left_after)]), [
+    ['edit', '0 ชิ้น', '1 กล่อง'], ['out', '-1 กล่อง 9 ชิ้น', '4 ชิ้น'], ['count', '2 กล่อง 3 ชิ้น', '2 กล่อง 3 ชิ้น'],
+  ]);
+  assert.ok(moves.every((m) => m.unit_estimated === false));
+});
+
+test('the unit can be corrected as long as there was never any of it', async () => {
+  const id = await add('ผักชี', 'กก', 0);
+  assert.equal((await put(`/admin/stock/${id}`, { name: 'ผักชี', unit: 'กำ' })).body.unit, 'กำ');
+  await change(id, 'in', 3);
+  await change(id, 'out', 3);
+  assert.equal((await put(`/admin/stock/${id}`, { name: 'ผักชี', unit: 'กก.' })).status, 409, 'nothing left, but the history is in this unit');
+  assert.equal((await get('/admin/stock'))[0].unit_locked, true);
+});
+
+test('when it last came in is said in the packs of that moment', async () => {
+  const id = await add('ลูกชิ้น', 'ชิ้น', 0, [], PIECES);
+  await change(id, 'in', 20);
+  await put(`/admin/stock/${id}`, { ...PIECES, pack_size: 20 });
+  const [item] = await get('/admin/stock');
+  assert.equal(inPacks(item.last_in_units, item.last_in), '2 กล่อง');
+});
+
+test('the history says who changed the pack, the warning and the dishes, from what to what', async () => {
+  const id = await add('ลูกชิ้น', 'ชิ้น', 20, [['ข้าวผัด', 2]], { ...PIECES, low_at: 5 });
+  const uses = [{ menu_item_id: dish['ข้าวผัด'], qty: 3 }, { menu_item_id: dish['ผัดไทย'], qty: 1, option_group: MEAT, option_choice: 'กุ้ง' }];
+  const edited = { ...PIECES, pack_size: 20, low_at: 8, uses, stops_sale: false };
+  await put(`/admin/stock/${id}`, edited);
+  await put(`/admin/stock/${id}`, { ...edited, name: 'ลูกชิ้นปลา' }); // nothing that the history tells
+  const [edit, ...rest] = await get(`/admin/stock/${id}/moves`);
+  assert.deepEqual([edit.kind, edit.by_name, edit.change, edit.left_after, rest.length], ['edit', 'owner', 0, 20, 1]);
+  assert.ok(edit.created_at);
+  assert.deepEqual(editLines(edit), [
+    'หน่วยใหญ่: จาก 1 กล่อง = 10 ชิ้น เป็น 1 กล่อง = 20 ชิ้น', 'จุดเตือน: จาก 5 ชิ้น เป็น 8 ชิ้น', 'เมื่อของหมด: จาก ปิดขายเมนู เป็น แค่เตือน',
+    'เมนูที่ใช้: จาก ข้าวผัด 2 ชิ้น เป็น ข้าวผัด 3 ชิ้น, ผัดไทย (กุ้ง) 1 ชิ้น',
+  ]);
+});
+
+test('what is not used any more keeps its history, touches nothing, and can come back', async () => {
+  const id = await add('น้ำขวด', 'ขวด', 1, [['น้ำเปล่า', 1]], { low_at: 5 });
+  const low = async () => (await get('/admin/live')).low_stock;
+  await order(table, 'น้ำเปล่า', 1);
+  assert.deepEqual([(await seen('น้ำเปล่า')).available, await low()], [false, 1]);
+
+  assert.equal((await del(`/admin/stock/${id}`)).status, 200);
+  assert.deepEqual([await get('/admin/stock'), (await seen('น้ำเปล่า')).available, await low()], [[], true, 0]);
+  assert.equal((await buy(['น้ำเปล่า', 3])).status, 201);
+  const old = (await retired()).find((i) => i.id === id);
+  assert.deepEqual([old.qty, old.uses.length], [0, 1]);
+  for (const answer of [change(id, 'in', 5), put(`/admin/stock/${id}`, { name: 'น้ำขวด', unit: 'ขวด' }), del(`/admin/stock/${id}`)]) assert.equal((await answer).status, 409);
+
+  assert.equal((await post(`/admin/stock/${id}/restore`)).status, 200);
+  assert.equal((await post(`/admin/stock/${id}/restore`)).status, 409);
+  assert.deepEqual([(await get('/admin/stock')).map((i) => i.id), await low()], [[id], 1]);
+  assert.deepEqual((await get(`/admin/stock/${id}/moves`)).map((m) => [m.kind, m.change, m.by_name]), [
+    ['restore', 0, 'owner'], ['retire', 0, 'owner'], ['order', -1, null], ['count', 1, 'owner'],
+  ]);
+});
+
+test('a new thing may have the name of a retired one, which then needs another name to come back', async () => {
+  const old = await add('Cola', 'ขวด', 1);
+  await del(`/admin/stock/${old}`);
+  const now = await add('cola', 'กระป๋อง', 2);
+  const refused = await post(`/admin/stock/${old}/restore`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /เปลี่ยนชื่อรายการนั้นก่อน/);
+  await put(`/admin/stock/${now}`, { name: 'Cola กระป๋อง', unit: 'กระป๋อง' });
+  assert.equal((await post(`/admin/stock/${old}/restore`)).status, 200);
+});
+
+test('the same name saved twice at the same moment: one is kept', async () => {
+  const twice = await Promise.all([1, 2].map(() => post('/admin/stock', { name: 'เกลือ', unit: 'ถุง' })));
+  assert.deepEqual(twice.map((a) => a.status).sort(), [201, 409]);
+  assert.match(twice.find((a) => a.status === 409).body.error, /มี "เกลือ" ในสต็อกอยู่แล้ว/);
 });

@@ -27,6 +27,32 @@ export function inPacks(item, qty) {
   return `${qty < 0 ? '-' : ''}${number(packs)} ${item.pack_name}${rest ? ` ${inUnits(item, rest)}` : ''}`;
 }
 
+// Why the unit of something cannot be changed any more.
+export const unitLocked = (item) => `เปลี่ยนหน่วย "${item.unit}" ไม่ได้ เพราะยอดและประวัตินับเป็นหน่วยนี้แล้ว ถ้าจะนับเป็นหน่วยอื่น ให้เพิ่มเป็นรายการใหม่`;
+
+// What another pack does to the amount there is: only how it is said.
+export function repacked(before, after) {
+  const [amount, was, is] = [inUnits(before, before.qty), inPacks(before, before.qty), inPacks(after, before.qty)];
+  return was === is ? `มีอยู่ ${amount} เท่าเดิม` : `${amount}: จาก ${was} เป็น ${is}`;
+}
+
+// An edit in the history (`details`, see changesOf in server/stock.js) as lines
+// to read: "จุดเตือน: จาก 12 ขวด เป็น 24 ขวด".
+export function editLines({ details, unit }) {
+  const [oldUnit, newUnit] = details.unit ?? [unit, unit];
+  const pack = (p, u) => (p.pack_size ? `1 ${p.pack_name} = ${inUnits({ unit: u }, p.pack_size)}` : 'ไม่มี');
+  const uses = (list, u) => list.map((d) => `${d.name}${d.choice ? ` (${d.choice})` : ''} ${inUnits({ unit: u }, d.qty)}`).join(', ') || 'ไม่มี';
+  const said = {
+    unit: ['หน่วยนับ', (text) => text],
+    pack: ['หน่วยใหญ่', pack],
+    low_at: ['จุดเตือน', (n, u) => inUnits({ unit: u }, n)],
+    stops_sale: ['เมื่อของหมด', (on) => (on ? 'ปิดขายเมนู' : 'แค่เตือน')],
+    uses: ['เมนูที่ใช้', uses],
+  };
+  return Object.entries(said).filter(([key]) => details[key])
+    .map(([key, [label, say]]) => `${label}: จาก ${say(details[key][0], oldUnit)} เป็น ${say(details[key][1], newUnit)}`);
+}
+
 export const isLow = (item) => item.qty <= 0 || item.qty <= item.low_at;
 
 const isBlank = (text) => !String(text ?? '').trim();

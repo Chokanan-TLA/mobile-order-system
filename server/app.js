@@ -13,7 +13,7 @@ import { billWithPayment, loadSettings, saveSettings, settingPicture } from './s
 import * as platform from './platform.js';
 import { allow, allowPlatform } from './staff.js';
 import {
-  addStockItem, changeStock, countLow, deleteStockItem, editStockItem, menuStock, returnStock, stockHistory, stockList, takeStock,
+  addStockItem, changeStock, countLow, editStockItem, menuStock, noteDeletedDish, restoreStockItem, retireStockItem, returnStock, stockHistory, stockList, takeStock,
 } from './stock.js';
 import { isWhole, itemErrors } from '../shared/menuItem.js';
 import { parseMoney, sumMoney } from '../shared/money.js';
@@ -427,21 +427,23 @@ admin.patch('/items/:id/available', forStaff('available', async (db, req) => {
   return rows[0];
 }));
 admin.delete('/items/:id', forStaff('menu', async (db, req) => {
-  const { rows } = await db.query('DELETE FROM menu_items WHERE shop_id = $1 AND id = $2 RETURNING id', [db.shopId, id(req)]);
+  const { rows } = await noteDeletedDish(db, id(req), req.staff.name, () =>
+    db.query('DELETE FROM menu_items WHERE shop_id = $1 AND id = $2 RETURNING id', [db.shopId, id(req)]));
   if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
   await deleteUnusedImages(db);
   return { ok: true };
 }));
 
 // ---------- staff: stock ----------
-admin.get('/stock', forStaff('stock', stockList));
+admin.get('/stock', forStaff('stock', (db, req) => stockList(db, { retired: !!req.query.retired })));
 admin.post('/stock', forStaff('stock', async (db, req, res) => {
   const item = await addStockItem(db, req.body, req.staff.name);
   res.status(201);
   return item;
 }));
-admin.put('/stock/:id', forStaff('stock', (db, req) => editStockItem(db, id(req), req.body)));
-admin.delete('/stock/:id', forStaff('stock', (db, req) => deleteStockItem(db, id(req))));
+admin.put('/stock/:id', forStaff('stock', (db, req) => editStockItem(db, id(req), req.body, req.staff.name)));
+admin.delete('/stock/:id', forStaff('stock', (db, req) => retireStockItem(db, id(req), req.staff.name)));
+admin.post('/stock/:id/restore', forStaff('stock', (db, req) => restoreStockItem(db, id(req), req.staff.name)));
 admin.get('/stock/:id/moves', forStaff('stock', (db, req) => stockHistory(db, id(req))));
 admin.post('/stock/:id/moves', forStaff('stock', (db, req) => changeStock(db, id(req), req.body, req.staff.name)));
 

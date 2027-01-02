@@ -3,10 +3,12 @@ import { useLoad } from '../../useLoad.js';
 import Loading from '../../components/Loading.jsx';
 import Modal from '../../components/Modal.jsx';
 import Skeleton from '../../components/Skeleton.jsx';
-import { inPacks } from '../../../shared/stock.js';
+import { editLines, inPacks } from '../../../shared/stock.js';
 
-const WHAT = { in: 'รับเข้า', out: 'ตัดออก', count: 'นับใหม่', order: 'ลูกค้าสั่ง', return: 'คืนจากออเดอร์ที่ยกเลิก' };
+const WHAT = { in: 'รับเข้า', out: 'ตัดออก', count: 'นับใหม่', order: 'ลูกค้าสั่ง', return: 'คืนจากออเดอร์ที่ยกเลิก', edit: 'แก้ไขรายการ', retire: 'เลิกใช้', restore: 'นำกลับมาใช้' };
+const NO_AMOUNT = ['edit', 'retire', 'restore'];
 
+// Every line in the units of its moment, not in those the item has now.
 export default function StockHistory({ item, onClose }) {
   const { data: moves, error, reload } = useLoad(`/admin/stock/${item.id}/moves`);
   return (
@@ -18,12 +20,15 @@ export default function StockHistory({ item, onClose }) {
             <li key={m.id}>
               <div className="grow">
                 <div>{WHAT[m.kind]}{m.order_no && ` ${orderNumber(m)}`}</div>
-                <div className="muted small">{[dateTime(m.created_at), m.by_name, m.note].filter(Boolean).join(' · ')}</div>
+                {m.details && editLines(m).map((line) => <div key={line} className="small">{line}</div>)}
+                <div className="muted small">{[dateTime(m.created_at), m.by_name, m.note, m.unit_estimated && 'หน่วยเป็นค่าประมาณ'].filter(Boolean).join(' · ')}</div>
               </div>
-              <div className="num">
-                <strong className={m.change < 0 ? 'error' : 'ok'}>{m.change > 0 && '+'}{inPacks(item, m.change)}</strong>
-                <div className="muted small">เหลือ {inPacks(item, m.left_after)}</div>
-              </div>
+              {!NO_AMOUNT.includes(m.kind) && (
+                <div className="num">
+                  <strong className={m.change < 0 ? 'error' : 'ok'}>{m.change > 0 && '+'}{inPacks(m, m.change)}</strong>
+                  <div className="muted small">เหลือ {inPacks(m, m.left_after)}</div>
+                </div>
+              )}
             </li>
           ))}
         </ul>

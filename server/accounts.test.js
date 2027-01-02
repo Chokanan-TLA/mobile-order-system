@@ -75,6 +75,7 @@ const RIGHTS = {
   'POST /admin/stock': 'OM',
   'PUT /admin/stock/:id': 'OM',
   'DELETE /admin/stock/:id': 'OM',
+  'POST /admin/stock/:id/restore': 'OM',
   'GET /admin/stock/:id/moves': 'OM',
   'POST /admin/stock/:id/moves': 'OM',
   'GET /admin/reports/sales': 'OM',

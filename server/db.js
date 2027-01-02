@@ -6,7 +6,6 @@ let clientPromise;
 
 async function createClient() {
   const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-  if (process.env.VERCEL_ENV === 'preview') console.log('Database server:', new URL(url).hostname.split('.')[0]);
   if (url) {
     const { default: pg } = await import('pg');
     const pool = new pg.Pool({

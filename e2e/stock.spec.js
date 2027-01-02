@@ -20,7 +20,7 @@ async function stock(request, name, qty, dish, use = {}) {
   return api(request, 'POST', '/admin/stock', { name, unit: 'ขวด', qty, uses: [{ menu_item_id: items.find((i) => i.name === dish).id, qty: 1, ...use }] });
 }
 
-test('beer by the case: added, sold by the bottle, bought again, and deleted', async ({ page, request }) => {
+test('beer by the case: added, sold by the bottle, bought again, and retired', async ({ page, request }) => {
   await openAdmin(page, '/admin/stock');
   await expect(page.locator('.empty')).toContainText('ยังไม่มีของในสต็อก');
   await page.getByRole('button', { name: 'เพิ่มของ' }).click();
@@ -68,9 +68,27 @@ test('beer by the case: added, sold by the bottle, bought again, and deleted', a
   await page.keyboard.press('Escape');
 
   await beer.getByRole('button', { name: 'แก้ไข' }).click();
-  await dialog(page).getByRole('button', { name: 'ลบ', exact: true }).click();
-  await dialog(page).last().getByRole('button', { name: 'ลบ', exact: true }).click();
+  await expect(dialog(page).getByLabel('นับเป็น')).toBeDisabled();
+  await expect(dialog(page)).toContainText('เปลี่ยนหน่วย "ขวด" ไม่ได้');
+  await dialog(page).getByLabel('หน่วยใหญ่มีกี่หน่วย').fill('35');
+  await expect(dialog(page)).toContainText('70 ขวด: จาก 5 ลัง 10 ขวด เป็น 2 ลัง');
+  await save(page);
+  await expect(beer.locator('.stock-left')).toContainText('2 ลัง');
+  await expect(beer).toContainText('รับเข้าล่าสุด 5 ลัง');
+
+  await beer.getByRole('button', { name: 'แก้ไข' }).click();
+  await dialog(page).getByRole('button', { name: 'เลิกใช้', exact: true }).click();
+  await dialog(page).last().getByRole('button', { name: 'เลิกใช้', exact: true }).click();
   await expect(page.locator('.empty')).toBeVisible();
+
+  await page.getByLabel('กลุ่ม').selectOption('retired');
+  const old = beer.first(); // the newest is not known, others were retired by other tests
+  await old.getByRole('button', { name: 'ประวัติ' }).click();
+  await expect(dialog(page).locator('li')).toHaveText([/เลิกใช้/, /แก้ไขรายการหน่วยใหญ่: จาก 1 ลัง = 12 ขวด เป็น 1 ลัง = 35 ขวด/, /\+5 ลัง/, /-5 ขวด/, /1 ลัง 3 ขวด/]);
+  await page.keyboard.press('Escape');
+  await old.getByRole('button', { name: 'นำ เบียร์ กลับมาใช้' }).click();
+  await page.getByLabel('กลุ่ม').selectOption('all');
+  await expect(beer.locator('.stock-left')).toContainText('2 ลัง');
 });
 
 test('a plate takes from the stock only with the choice that uses it', async ({ page, request }) => {
