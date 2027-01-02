@@ -118,7 +118,7 @@ export default function StockPage() {
           <p className="muted">กด "เพิ่มของ" เพื่อใส่ของที่อยากนับ เช่น ปลาเป็นตัว เบียร์เป็นลังและขวด หรือพริกเป็นกรัม</p>
         </div>
       ))}
-      {open?.edit && <StockEditor item={open.edit} dishes={menu.items} onClose={close} onSaved={refresh} onDelete={remove} />}
+      {open?.edit && <StockEditor item={open.edit} dishes={menu.items} onClose={close} onSaved={refresh} onDelete={remove} onChangeAmount={(item) => setOpen({ change: item })} />}
       {open?.change && <StockChange item={open.change} onClose={close} onSaved={refresh} />}
       {open?.history && <StockHistory item={open.history} onClose={close} />}
     </>

@@ -7,7 +7,7 @@ import Switch from '../../components/Switch.jsx';
 import { toast } from '../../components/Toast.jsx';
 import { useFormErrors } from '../../useFormErrors.jsx';
 import { useUnsavedWarning } from '../../useUnsavedWarning.js';
-import { inPacks, parseAmount, STOCK_GROUPS, stockItemErrors, totalOf } from '../../../shared/stock.js';
+import { inPacks, inUnits, parseAmount, STOCK_GROUPS, stockItemErrors, totalOf } from '../../../shared/stock.js';
 import AmountInput, { NO_AMOUNT } from './AmountInput.jsx';
 
 const UNITS = ['ขวด', 'กระป๋อง', 'ตัว', 'ชิ้น', 'ฟอง', 'กรัม', 'กก.', 'ลิตร', 'ถุง', 'แพ็ก'];
@@ -24,7 +24,7 @@ function choicesOf(dish, use) {
 }
 
 // Adds something to the stock, or changes what it is and which dishes use it.
-export default function StockEditor({ item, dishes, onClose, onSaved, onDelete }) {
+export default function StockEditor({ item, dishes, onClose, onSaved, onDelete, onChangeAmount }) {
   const [f, setF] = useState(() => ({ ...item, pack_size: item.pack_size ?? '', low_at: item.low_at || '' }));
   const [start] = useState(f);
   const [amount, setAmount] = useState(NO_AMOUNT);
@@ -85,14 +85,24 @@ export default function StockEditor({ item, dishes, onClose, onSaved, onDelete }
         <div className="field">
           <span>ซื้อมาเป็นหน่วยใหญ่ (ไม่บังคับ)</span>
           <div className="pack">
+            <span>1</span>
             <input aria-label="ชื่อหน่วยใหญ่" maxLength={60} placeholder="เช่น ลัง" value={f.pack_name} {...errors.input('pack_name')} onChange={(e) => set({ pack_name: e.target.value })} />
             <span>=</span>
             <input aria-label="หน่วยใหญ่มีกี่หน่วย" inputMode="decimal" autoComplete="off" placeholder="12" value={f.pack_size} {...errors.input('pack_size')} onChange={(e) => set({ pack_size: e.target.value })} />
             <span>{unit}</span>
           </div>
+          <small className="muted small">ใช้แปลงหน่วยเท่านั้น ไม่ใช่จำนวนที่มีอยู่</small>
           {errors.message('pack_name')}{errors.message('pack_size')}
         </div>
-        {!f.id && (
+        {f.id ? (
+          <div className="field">
+            <span>ตอนนี้มีอยู่</span>
+            <div className="stock-now">
+              <span><strong>{inPacks(item, item.qty)}</strong>{inPacks(item, item.qty) !== inUnits(item, item.qty) && ` (${inUnits(item, item.qty)})`}</span>
+              <Button className="small" onClick={() => leave(() => onChangeAmount(item))}>ปรับสต็อก</Button>
+            </div>
+          </div>
+        ) : (
           <div className="field">
             <AmountInput label="ตอนนี้มีอยู่" item={f} value={amount} error={errors.input('qty')} onChange={setAmount} />
             {errors.message('qty')}
@@ -100,7 +110,7 @@ export default function StockEditor({ item, dishes, onClose, onSaved, onDelete }
         )}
         <label className="field"><span>เตือนเมื่อเหลือไม่เกิน ({unit})</span>
           <input inputMode="decimal" autoComplete="off" placeholder="0" value={f.low_at} {...errors.input('low_at')} onChange={(e) => set({ low_at: e.target.value })} />
-          {size > 1 && parseAmount(f.low_at) >= size && <small className="muted small">เท่ากับ {inPacks({ ...f, unit, pack_size: size }, parseAmount(f.low_at))}</small>}
+          <small className="muted small">{size > 1 && parseAmount(f.low_at) >= size && `เท่ากับ ${inPacks({ ...f, unit, pack_size: size }, parseAmount(f.low_at))} · `}เป็นแค่จุดเตือน ไม่ใช่จำนวนที่มีอยู่</small>
           {errors.message('low_at')}
         </label>
       </div>

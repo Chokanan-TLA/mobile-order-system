@@ -32,7 +32,10 @@ test('beer by the case: added, sold by the bottle, bought again, and deleted', a
   await dialog(page).getByLabel('ชื่อหน่วยใหญ่').fill('ลัง');
   await dialog(page).getByLabel('หน่วยใหญ่มีกี่หน่วย').fill('12');
   await dialog(page).getByLabel('ตอนนี้มีอยู่ (ลัง)').fill('1');
+  await dialog(page).getByLabel('ตอนนี้มีอยู่ (ขวด)').fill('12'); // the same case again, in bottles
+  await expect(dialog(page)).toContainText('สองช่องนี้บวกกัน รวมเป็น 24 ขวด (2 ลัง) ถ้ามีแค่ 1 ลัง ให้เว้นช่องขวดว่างไว้');
   await dialog(page).getByLabel('ตอนนี้มีอยู่ (ขวด)').fill('3');
+  await expect(dialog(page).getByRole('status')).toHaveText('รวม 15 ขวด');
   await dialog(page).getByLabel('เตือนเมื่อเหลือ').fill('12');
   await dialog(page).getByRole('button', { name: 'เพิ่มเมนูที่ใช้' }).click();
   await save(page);
@@ -50,7 +53,9 @@ test('beer by the case: added, sold by the bottle, bought again, and deleted', a
   await expect(beer).toContainText('ใกล้หมด');
   await expect(beer.locator('.stock-left')).toHaveText('เหลือ 10 ขวด');
 
-  await beer.getByRole('button', { name: 'ปรับสต็อก' }).click();
+  await beer.getByRole('button', { name: 'แก้ไข' }).click();
+  await expect(dialog(page).locator('.stock-now')).toContainText('10 ขวด');
+  await dialog(page).getByRole('button', { name: 'ปรับสต็อก' }).click(); // from the one window to the other
   await dialog(page).getByLabel('ซื้อมาเท่าไร (ลัง)').fill('5');
   await expect(dialog(page)).toContainText('ตอนนี้เหลือ 10 ขวด เปลี่ยนเป็น 5 ลัง 10 ขวด');
   await dialog(page).getByLabel('หมายเหตุ').fill('ของมาส่ง');

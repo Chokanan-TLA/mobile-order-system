@@ -412,6 +412,11 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
 .stock-left strong { font-size: var(--text-lg); font-weight: var(--amount); }
 .amount { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-md); min-width: 0; margin: 0; padding: 0; border: 0; }
 .amount legend { padding: 0 0 var(--space-xs); color: var(--muted); font-size: var(--text-sm); font-weight: var(--label); }
+.amount > [role=status] { flex-basis: 100%; }
+.amount .plus { align-self: center; color: var(--muted); }
+.stock-now { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-height: var(--tap); }
+.amount-sum { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.amount-sum.warn { color: var(--warn); font-weight: var(--label); }
 .amount label, .pack { display: flex; align-items: center; gap: var(--space-sm); flex: 1 1 130px; min-width: 0; }
 .amount input, .pack input { flex: 1; width: 100%; }
 .amount span, .pack span { flex-shrink: 0; }
@@ -428,7 +433,7 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
 .sorting .dragged { position: relative; z-index: 2; transition: none; box-shadow: var(--shadow-lg); }
 
 /* the form of a menu item */
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); }
+.form-grid { display: grid; align-items: start; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); }
 .span2 { grid-column: span 2; }
 .opt-editor, .picture { padding: var(--space-md); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--soft); }
 .opt-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); }
