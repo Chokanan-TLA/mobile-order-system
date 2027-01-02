@@ -195,7 +195,7 @@ test('every table with data of a shop says whose it is', async () => {
     SELECT t.table_name AS name, c.is_nullable FROM information_schema.tables t
     LEFT JOIN information_schema.columns c ON c.table_schema = t.table_schema AND c.table_name = t.table_name AND c.column_name = 'shop_id'
     WHERE t.table_schema = 'public' ORDER BY 1`);
-  assert.deepEqual(tables.filter((t) => t.is_nullable === 'NO').map((t) => t.name), [...SHOP_TABLES, 'devices', 'password_links', 'sessions', 'shop_members', 'stock', 'stock_moves'].sort());
+  assert.deepEqual(tables.filter((t) => t.is_nullable === 'NO').map((t) => t.name), [...SHOP_TABLES, 'devices', 'password_links', 'sessions', 'shop_members', 'stock_changes', 'stock_items', 'stock_uses'].sort());
   // Not of one shop: the shops themselves, people (who can work in several) and what was done on the platform.
   assert.deepEqual(tables.filter((t) => t.is_nullable !== 'NO').map((t) => t.name), ['audit_logs', 'schema_migrations', 'shops', 'sign_in_tries', 'users']);
 });
@@ -233,9 +233,10 @@ test('a row can only belong to rows of its own shop, and deleting still leaves t
     'service_requests FOREIGN KEY (shop_id, table_id) REFERENCES tables(shop_id, id) ON DELETE CASCADE',
     'sessions FOREIGN KEY (shop_id, device_id) REFERENCES devices(shop_id, id) ON DELETE CASCADE',
     'sessions FOREIGN KEY (shop_id, user_id) REFERENCES shop_members(shop_id, user_id) ON DELETE CASCADE',
-    'stock FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE',
-    'stock_moves FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE',
-    'stock_moves FOREIGN KEY (shop_id, order_id) REFERENCES orders(shop_id, id) ON DELETE CASCADE',
+    'stock_changes FOREIGN KEY (shop_id, order_id) REFERENCES orders(shop_id, id) ON DELETE CASCADE',
+    'stock_changes FOREIGN KEY (shop_id, stock_item_id) REFERENCES stock_items(shop_id, id) ON DELETE CASCADE',
+    'stock_uses FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE',
+    'stock_uses FOREIGN KEY (shop_id, stock_item_id) REFERENCES stock_items(shop_id, id) ON DELETE CASCADE',
   ]);
 
   await db.rows('UPDATE order_items SET menu_item_id = 1');

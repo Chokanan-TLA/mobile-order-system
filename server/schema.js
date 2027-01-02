@@ -331,39 +331,59 @@ export const MIGRATIONS = [
     ],
   },
   {
-    // How many of a dish are left (stock.js). The version before knows nothing of
-    // it: while that one runs, orders take nothing from the stock.
-    id: '011-stock',
+    // What a shop has in stock and what dishes take from it (stock.js). The version
+    // before knows nothing of it: while that one runs, orders take nothing.
+    id: '011-stock-items',
     busy: ['shops', 'menu_items', 'orders'],
     sql: [
-      // No row = this dish is not counted. low_at: warn when this many or fewer are left.
-      `CREATE TABLE stock (
-        shop_id INTEGER NOT NULL REFERENCES shops(id),
-        menu_item_id INTEGER NOT NULL,
-        qty INTEGER NOT NULL CHECK (qty >= 0),
-        low_at INTEGER NOT NULL DEFAULT 5,
-        PRIMARY KEY (shop_id, menu_item_id),
-        FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE
-      )`,
-      // Every change. kind: 'in' | 'out' | 'count' by hand, 'order' | 'return' by an order.
-      `CREATE TABLE stock_moves (
+      // qty and low_at are in `unit`; 1 pack_name = pack_size of them. low_at: warn
+      // when this much or less is left. stops_sale: at 0, what uses it is sold out.
+      `CREATE TABLE stock_items (
         id SERIAL PRIMARY KEY,
         shop_id INTEGER NOT NULL REFERENCES shops(id),
+        name TEXT NOT NULL,
+        category TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        pack_name TEXT NOT NULL DEFAULT '',
+        pack_size NUMERIC(12,3),
+        qty NUMERIC(12,3) NOT NULL DEFAULT 0,
+        low_at NUMERIC(12,3) NOT NULL DEFAULT 0,
+        stops_sale BOOLEAN NOT NULL DEFAULT TRUE,
+        UNIQUE (shop_id, id)
+      )`,
+      // How much one plate takes: always, or ('option_group' filled in) only with
+      // this choice. By name, like the options of a dish and of an order.
+      `CREATE TABLE stock_uses (
+        id SERIAL PRIMARY KEY,
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        stock_item_id INTEGER NOT NULL,
         menu_item_id INTEGER NOT NULL,
+        option_group TEXT NOT NULL DEFAULT '',
+        option_choice TEXT NOT NULL DEFAULT '',
+        qty NUMERIC(12,3) NOT NULL CHECK (qty > 0),
+        UNIQUE (shop_id, stock_item_id, menu_item_id, option_group, option_choice),
+        FOREIGN KEY (shop_id, stock_item_id) REFERENCES stock_items(shop_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE
+      )`,
+      'CREATE INDEX stock_uses_dish_idx ON stock_uses(shop_id, menu_item_id)',
+      // Every change. kind: 'in' | 'out' | 'count' by hand, 'order' | 'return' by an order.
+      `CREATE TABLE stock_changes (
+        id SERIAL PRIMARY KEY,
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        stock_item_id INTEGER NOT NULL,
         kind TEXT NOT NULL,
-        change INTEGER NOT NULL,
-        left_after INTEGER NOT NULL,
+        change NUMERIC(12,3) NOT NULL,
+        left_after NUMERIC(12,3) NOT NULL,
         order_id INTEGER,
         by_name TEXT,
         note TEXT NOT NULL DEFAULT '',
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (shop_id, stock_item_id) REFERENCES stock_items(shop_id, id) ON DELETE CASCADE,
         FOREIGN KEY (shop_id, order_id) REFERENCES orders(shop_id, id) ON DELETE CASCADE
       )`,
-      'CREATE INDEX stock_moves_item_idx ON stock_moves(shop_id, menu_item_id, id)',
-      'CREATE INDEX stock_moves_order_idx ON stock_moves(shop_id, order_id)',
-      ...['stock', 'stock_moves'].flatMap(rowSecurity),
-      `GRANT USAGE ON SEQUENCE stock_moves_id_seq TO ${SHOP_ROLE}`,
+      'CREATE INDEX stock_changes_item_idx ON stock_changes(shop_id, stock_item_id, id)',
+      'CREATE INDEX stock_changes_order_idx ON stock_changes(shop_id, order_id)',
+      ...['stock_items', 'stock_uses', 'stock_changes'].flatMap((table) => [...rowSecurity(table), `GRANT USAGE ON SEQUENCE ${table}_id_seq TO ${SHOP_ROLE}`]),
     ],
   },
 ];

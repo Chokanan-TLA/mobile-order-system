@@ -1,111 +1,126 @@
 import { useState } from 'react';
-import { useLoad } from '../../useLoad.js';
 import { api } from '../../api.js';
+import { useLoad } from '../../useLoad.js';
 import Button from '../../components/Button.jsx';
-import { alertDialog, confirmDialog } from '../../components/Dialog.jsx';
+import { alertDialog } from '../../components/Dialog.jsx';
 import Icon from '../../components/Icon.jsx';
 import Loading from '../../components/Loading.jsx';
-import MenuImage from '../../components/MenuImage.jsx';
 import Skeleton from '../../components/Skeleton.jsx';
 import { toast } from '../../components/Toast.jsx';
-import { isLow } from '../../../shared/stock.js';
+import { inPacks, inUnits, isLow, STOCK_GROUPS } from '../../../shared/stock.js';
 import { useAdmin } from '../Admin.jsx';
-import StockDialog from './StockDialog.jsx';
+import StockChange from './StockChange.jsx';
+import StockEditor, { newStockItem } from './StockEditor.jsx';
 import StockHistory from './StockHistory.jsx';
 
-const SHOW = {
-  all: ['ทุกเมนู', () => true],
-  low: ['ใกล้หมดและหมด', isLow],
-  counted: ['ที่นับสต็อก', (i) => i.stock !== null],
-  not: ['ที่ไม่ได้นับ', (i) => i.stock === null],
-};
+const day = (iso) => new Date(iso).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
 
-function StockTag({ item }) {
-  if (item.stock === 0) return <span className="tag void">หมด</span>;
-  return isLow(item) && <span className="tag state-busy">ใกล้หมด</span>;
+// "ใช้ใน ข้าวกะเพรา (กุ้ง), ผัดไทย"
+function usedIn({ uses }) {
+  const names = [...new Set(uses.map((u) => (u.option_choice ? `${u.name} (${u.option_choice})` : u.name)))];
+  return names.length ? `ใช้ใน ${names.join(', ')}` : 'ปรับจำนวนเอง';
 }
 
-// How many of each dish are left. Only dishes that the shop chose to count.
+function Left({ item }) {
+  const text = inPacks(item, item.qty);
+  const units = inUnits(item, item.qty);
+  return (
+    <div className="stock-left">
+      <div><span className="muted small">เหลือ</span> <strong>{text}</strong></div>
+      {text !== units && <div className="muted small">รวม {units}</div>}
+    </div>
+  );
+}
+
+// Everything the shop has in stock: how much is left, and changing that.
 export default function StockPage() {
   const { reload: reloadLive } = useAdmin(); // the number on the tab
   const { data: items, error, reload } = useLoad('/admin/stock');
+  const { data: menu } = useLoad('/admin/menu'); // for choosing the dishes
   const [text, setText] = useState('');
-  const [show, setShow] = useState('all');
-  const [changing, setChanging] = useState(null);
-  const [history, setHistory] = useState(null);
-  if (!items) return <><h2>สต็อก</h2><Loading error={error} onRetry={reload}><Skeleton className="item-list" count={7} height={74} /></Loading></>;
+  const [group, setGroup] = useState('all');
+  const [open, setOpen] = useState(null); // { edit | change | history: item }
+  if (!items || !menu) return <><h2>สต็อก</h2><Loading error={error} onRetry={reload}><Skeleton className="item-list" count={7} height={74} /></Loading></>;
 
-  const refresh = () => { reload(); reloadLive(); };
-  const stop = async (item) => {
-    const message = 'ลูกค้าจะสั่งเมนูนี้ได้ไม่จำกัดจำนวน ประวัติสต็อกเดิมยังอยู่ และเริ่มนับใหม่เมื่อไรก็ได้';
-    if (!(await confirmDialog(message, { title: `เลิกนับสต็อก "${item.name}"?`, okText: 'เลิกนับ' }))) return;
+  const close = () => setOpen(null);
+  const refresh = () => { close(); reload(); reloadLive(); };
+  const remove = async (item) => {
     try {
       await api(`/admin/stock/${item.id}`, { method: 'DELETE' });
-      toast(`เลิกนับสต็อก "${item.name}" แล้ว`);
+      toast(`ลบ "${item.name}" แล้ว`);
     } catch (e) {
-      alertDialog(e.message, { title: 'บันทึกไม่สำเร็จ' });
+      alertDialog(e.message, { title: 'ลบไม่สำเร็จ' });
     }
     refresh();
   };
 
   const wanted = text.trim().toLowerCase();
-  const shown = items.filter((i) => i.name.toLowerCase().includes(wanted) && SHOW[show][1](i));
   const low = items.filter(isLow).length;
+  const shown = items.filter((i) => i.name.toLowerCase().includes(wanted) && (group === 'all' || (group === 'low' ? isLow(i) : i.category === group)));
+  const groups = STOCK_GROUPS.map((name) => ({ name, items: shown.filter((i) => i.category === name) })).filter((g) => g.items.length);
 
   return (
     <>
       <div className="page-head">
-        <h2>สต็อก</h2>
-        {low > 0 && show !== 'low' && <Button icon="warning" onClick={() => setShow('low')}>ใกล้หมดหรือหมด {low} เมนู</Button>}
+        <h2>สต็อก ({items.length})</h2>
+        <div className="row gap wrap">
+          {low > 0 && group !== 'low' && <Button icon="warning" onClick={() => setGroup('low')}>ใกล้หมด {low} อย่าง</Button>}
+          <Button kind="primary" icon="plus" onClick={() => setOpen({ edit: newStockItem() })}>เพิ่มของ</Button>
+        </div>
       </div>
-      <p className="muted small">จำนวนจะลดเองเมื่อลูกค้าสั่ง เมื่อเหลือ 0 ลูกค้าจะเห็นว่าหมดและสั่งไม่ได้ ออเดอร์ที่ยกเลิกก่อนครัวเริ่มทำจะคืนสต็อกให้เอง</p>
-      <div className="toolbar">
-        <label className="search">
-          <Icon name="search" size={18} />
-          <input type="search" aria-label="ค้นหาเมนู" placeholder="ค้นหาชื่อเมนู" value={text} onChange={(e) => setText(e.target.value)} />
-        </label>
-        <select aria-label="แสดง" value={show} onChange={(e) => setShow(e.target.value)}>
-          {Object.entries(SHOW).map(([key, [label]]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-      </div>
-
-      <ul className="item-list">
-        {shown.map((item) => (
-          <li key={item.id} className="card item-row">
-            <MenuImage src={item.image_url} />
-            <div className="item-text">
-              <strong className="one-line" title={item.name}>{item.name}</strong>
-              <div className="muted small one-line">
-                {[item.category, item.stock !== null && `เตือนเมื่อเหลือ ${item.low_at}`, !item.available && 'ปิดขายอยู่'].filter(Boolean).join(' · ')}
-              </div>
-            </div>
-            <StockTag item={item} />
-            <span className="stock-left">{item.stock === null
-              ? <span className="muted small">ไม่ได้นับ</span>
-              : <><span className="muted small">เหลือ</span> <strong>{item.stock.toLocaleString('th-TH')}</strong></>}
-            </span>
-            <div className="item-controls stock-controls">
-              {item.stock === null
-                ? <Button icon="plus" className="small" aria-label={`เริ่มนับ ${item.name}`} onClick={() => setChanging(item)}>เริ่มนับ</Button>
-                : (
-                  <>
-                    <Button icon="edit" className="small" aria-label={`ปรับสต็อก ${item.name}`} onClick={() => setChanging(item)}>ปรับสต็อก</Button>
-                    <Button kind="ghost" className="small" aria-label={`ประวัติ ${item.name}`} onClick={() => setHistory(item)}>ประวัติ</Button>
-                    <Button kind="ghost" className="small" aria-label={`เลิกนับ ${item.name}`} onClick={() => stop(item)}>เลิกนับ</Button>
-                  </>
-                )}
-            </div>
-          </li>
-        ))}
-      </ul>
-      {shown.length === 0 && (
-        <div className="empty">
-          <p className="muted">{!items.length ? 'ยังไม่มีเมนู เพิ่มเมนูก่อน แล้วกลับมานับสต็อกที่นี่' : show === 'low' && !wanted ? 'ไม่มีเมนูที่ใกล้หมด' : 'ไม่พบเมนูที่ตรงกับที่เลือก'}</p>
-          {items.length > 0 && <Button onClick={() => { setText(''); setShow('all'); }}>แสดงทุกเมนู</Button>}
+      {items.length > 0 && (
+        <div className="toolbar">
+          <label className="search">
+            <Icon name="search" size={18} />
+            <input type="search" aria-label="ค้นหาในสต็อก" placeholder="ค้นหาชื่อของ" value={text} onChange={(e) => setText(e.target.value)} />
+          </label>
+          <select aria-label="กลุ่ม" value={group} onChange={(e) => setGroup(e.target.value)}>
+            <option value="all">ทุกกลุ่ม</option>
+            <option value="low">ใกล้หมดและหมด</option>
+            {STOCK_GROUPS.map((g) => <option key={g}>{g}</option>)}
+          </select>
         </div>
       )}
-      {changing && <StockDialog item={changing} onClose={() => setChanging(null)} onSaved={() => { setChanging(null); refresh(); }} />}
-      {history && <StockHistory item={history} onClose={() => setHistory(null)} />}
+
+      {groups.map((g) => (
+        <section key={g.name} className="menu-group">
+          <h3>{g.name} <span className="muted small">({g.items.length})</span></h3>
+          <ul className="item-list">
+            {g.items.map((item) => (
+              <li key={item.id} className="card item-row stock-row">
+                <div className="item-text">
+                  <div className="row gap">
+                    <strong className="one-line" title={item.name}>{item.name}</strong>
+                    {isLow(item) && <span className={`tag ${item.qty <= 0 ? 'void' : 'state-busy'}`}>{item.qty <= 0 ? 'หมด' : 'ใกล้หมด'}</span>}
+                  </div>
+                  <div className="muted small one-line" title={usedIn(item)}>{usedIn(item)}</div>
+                  {item.last_in !== null && <div className="muted small one-line">รับเข้าล่าสุด {inPacks(item, item.last_in)} · {day(item.last_in_at)}</div>}
+                </div>
+                <Left item={item} />
+                <div className="item-controls">
+                  <Button className="small" aria-label={`ปรับสต็อก ${item.name}`} onClick={() => setOpen({ change: item })}>ปรับสต็อก</Button>
+                  <Button kind="ghost" className="small" aria-label={`ประวัติ ${item.name}`} onClick={() => setOpen({ history: item })}>ประวัติ</Button>
+                  <Button kind="ghost" icon="edit" className="small" aria-label={`แก้ไข ${item.name}`} onClick={() => setOpen({ edit: structuredClone(item) })}>แก้ไข</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {shown.length === 0 && (items.length ? (
+        <div className="empty">
+          <p className="muted">{group === 'low' && !wanted ? 'ไม่มีของที่ใกล้หมด' : 'ไม่พบของที่ตรงกับที่ค้นหา'}</p>
+          <Button onClick={() => { setText(''); setGroup('all'); }}>แสดงทั้งหมด</Button>
+        </div>
+      ) : (
+        <div className="empty">
+          <p>ยังไม่มีของในสต็อก</p>
+          <p className="muted">กด "เพิ่มของ" เพื่อใส่ของที่อยากนับ เช่น ปลาเป็นตัว เบียร์เป็นลังและขวด หรือพริกเป็นกรัม</p>
+        </div>
+      ))}
+      {open?.edit && <StockEditor item={open.edit} dishes={menu.items} onClose={close} onSaved={refresh} onDelete={remove} />}
+      {open?.change && <StockChange item={open.change} onClose={close} onSaved={refresh} />}
+      {open?.history && <StockHistory item={open.history} onClose={close} />}
     </>
   );
 }

@@ -3,9 +3,9 @@ import { useLoad } from '../../useLoad.js';
 import Loading from '../../components/Loading.jsx';
 import Modal from '../../components/Modal.jsx';
 import Skeleton from '../../components/Skeleton.jsx';
+import { inPacks } from '../../../shared/stock.js';
 
 const WHAT = { in: 'รับเข้า', out: 'ตัดออก', count: 'นับใหม่', order: 'ลูกค้าสั่ง', return: 'คืนจากออเดอร์ที่ยกเลิก' };
-const signed = (n) => `${n > 0 ? '+' : ''}${n.toLocaleString('th-TH')}`;
 
 export default function StockHistory({ item, onClose }) {
   const { data: moves, error, reload } = useLoad(`/admin/stock/${item.id}/moves`);
@@ -21,8 +21,8 @@ export default function StockHistory({ item, onClose }) {
                 <div className="muted small">{[dateTime(m.created_at), m.by_name, m.note].filter(Boolean).join(' · ')}</div>
               </div>
               <div className="num">
-                <strong className={m.change < 0 ? 'error' : 'ok'}>{signed(m.change)}</strong>
-                <div className="muted small">เหลือ {m.left_after.toLocaleString('th-TH')}</div>
+                <strong className={m.change < 0 ? 'error' : 'ok'}>{m.change > 0 && '+'}{inPacks(item, m.change)}</strong>
+                <div className="muted small">เหลือ {inPacks(item, m.left_after)}</div>
               </div>
             </li>
           ))}

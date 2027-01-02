@@ -1,46 +1,65 @@
-// How many of a dish are left, for the dishes that a shop counts. A dish without
-// a row in `stock` is not counted and never runs out by itself.
+// What a shop has in stock, and what each dish takes from it when it is ordered.
+// Something that no dish uses only changes by hand.
 // Every function takes `db`, the database as one shop sees it (inShop in db.js).
-import { parseCount, STOCK_KINDS, stockErrors } from '../shared/stock.js';
+import { changeError, parseAmount, round3, STOCK_GROUPS, STOCK_KINDS, stockItemErrors } from '../shared/stock.js';
 import { httpError } from './pricing.js';
 
 const HISTORY = 100;
+const ITEM = `s.id, s.name, s.category, s.unit, s.pack_name, s.pack_size::float8 AS pack_size, s.qty::float8 AS qty, s.low_at::float8 AS low_at, s.stops_sale`;
 
-// Holds the dish, so that it is not deleted meanwhile. Always before its stock.
-async function dishById(db, itemId) {
-  const { rows } = await db.query('SELECT id, name FROM menu_items WHERE shop_id = $1 AND id = $2 FOR KEY SHARE', [db.shopId, itemId]);
-  if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
+async function itemById(db, itemId, lock = '') {
+  const { rows } = await db.query(`SELECT ${ITEM} FROM stock_items s WHERE s.shop_id = $1 AND s.id = $2 ${lock}`, [db.shopId, itemId]);
+  if (!rows[0]) throw httpError(404, 'ไม่พบรายการนี้ในสต็อก');
   return rows[0];
 }
 
-const note = (db, { itemId, kind, change, left, orderId = null, by = null, why = '' }) => db.query(
-  `INSERT INTO stock_moves (shop_id, menu_item_id, kind, change, left_after, order_id, by_name, note, created_at)
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp())`,
-  [db.shopId, itemId, kind, change, left, orderId, by, why]);
+// The stock of these things, held until the transaction ends. Always in the same
+// order, so that two orders for the same things never wait for each other.
+const hold = async (db, ids) => (await db.query(
+  `SELECT ${ITEM} FROM stock_items s WHERE s.shop_id = $1 AND s.id = ANY($2::int[]) ORDER BY s.id FOR UPDATE`, [db.shopId, ids])).rows;
 
-// The stock of these dishes, held until the transaction ends. Always in the same
-// order, so that two orders for the same dishes never wait for each other.
-async function holdStock(db, itemIds) {
-  await db.query('SELECT id FROM menu_items WHERE shop_id = $1 AND id = ANY($2::int[]) ORDER BY id FOR KEY SHARE', [db.shopId, itemIds]);
-  const { rows } = await db.query(
-    'SELECT menu_item_id AS id, qty FROM stock WHERE shop_id = $1 AND menu_item_id = ANY($2::int[]) ORDER BY menu_item_id FOR UPDATE', [db.shopId, itemIds]);
-  return rows;
+// Saves a new amount together with the line in the history that explains it.
+async function setQty(db, item, left, { kind, orderId = null, by = null, note = '' }) {
+  await db.query('UPDATE stock_items SET qty = $3 WHERE shop_id = $1 AND id = $2', [db.shopId, item.id, left]);
+  await db.query(
+    `INSERT INTO stock_changes (shop_id, stock_item_id, kind, change, left_after, order_id, by_name, note, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp())`,
+    [db.shopId, item.id, kind, round3(left - item.qty), left, orderId, by, note]);
 }
-const setQty = (db, itemId, qty) => db.query(
-  'UPDATE stock SET qty = $3 WHERE shop_id = $1 AND menu_item_id = $2', [db.shopId, itemId, qty]);
 
-// An order takes its dishes from the stock. When there are not enough it is
-// refused, and with it the whole order.
-// lines: [{ menu_item_id, name, qty }], one dish can be in several of them.
+// ---------- orders ----------
+const usesOf = async (db, menuItemIds) => (await db.query(
+  `SELECT stock_item_id, menu_item_id, option_group, option_choice, qty::float8 AS qty FROM stock_uses
+   WHERE shop_id = $1 AND menu_item_id = ANY($2::int[])`, [db.shopId, menuItemIds])).rows;
+const portions = (stock, each) => Math.max(0, Math.floor(round3(stock / each)));
+
+// An order takes what its dishes are made of. When something that stops the sale
+// is not enough, the whole order is refused.
+// lines: [{ menu_item_id, name, qty, options: [{ group, choice }] }]
 export async function takeStock(db, orderId, lines) {
-  const wanted = new Map();
-  for (const l of lines) wanted.set(l.menu_item_id, { name: l.name, qty: (wanted.get(l.menu_item_id)?.qty ?? 0) + l.qty });
-  for (const { id, qty: stock } of await holdStock(db, [...wanted.keys()])) {
-    const { name, qty } = wanted.get(id);
-    if (!stock) throw httpError(409, `${name} หมดชั่วคราว`);
-    if (qty > stock) throw httpError(409, `${name} เหลือแค่ ${stock} กรุณาลดจำนวน`);
-    await setQty(db, id, stock - qty);
-    await note(db, { itemId: id, kind: 'order', change: -qty, left: stock - qty, orderId });
+  const uses = await usesOf(db, lines.map((l) => l.menu_item_id));
+  if (!uses.length) return;
+  const needs = new Map(); // of each thing: how much, and per plate for which dishes
+  for (const line of lines) {
+    for (const use of uses) {
+      const always = !use.option_group;
+      const picked = always || line.options.some((o) => o.group === use.option_group && o.choice === use.option_choice);
+      if (use.menu_item_id !== line.menu_item_id || !picked) continue;
+      const need = needs.get(use.stock_item_id) ?? { qty: 0, each: new Map() };
+      need.qty = round3(need.qty + use.qty * line.qty);
+      need.each.set(always ? line.name : `${line.name} (${use.option_choice})`, use.qty);
+      needs.set(use.stock_item_id, need);
+    }
+  }
+  for (const item of await hold(db, [...needs.keys()])) {
+    const need = needs.get(item.id);
+    if (item.stops_sale && need.qty > item.qty) {
+      const [[name, each]] = need.each;
+      const enoughFor = portions(item.qty, each);
+      if (need.each.size > 1) throw httpError(409, `${[...need.each.keys()].join(' และ ')} เหลือไม่พอ กรุณาลดจำนวน`);
+      throw httpError(409, enoughFor ? `${name} เหลือแค่ ${enoughFor} กรุณาลดจำนวน` : `${name} หมดชั่วคราว`);
+    }
+    await setQty(db, item, round3(item.qty - need.qty), { kind: 'order', orderId });
   }
 }
 
@@ -49,76 +68,142 @@ export async function takeStock(db, orderId, lines) {
 export async function returnStock(db, orderIds, by) {
   if (!orderIds.length) return;
   const { rows: taken } = await db.query(
-    `SELECT menu_item_id AS id, order_id, -SUM(change)::int AS qty FROM stock_moves
+    `SELECT stock_item_id AS id, order_id, -SUM(change)::float8 AS qty FROM stock_changes
      WHERE shop_id = $1 AND order_id = ANY($2::int[]) GROUP BY 1, 2 HAVING SUM(change) < 0 ORDER BY 1, 2`, [db.shopId, orderIds]);
-  const left = new Map((await holdStock(db, taken.map((t) => t.id))).map((s) => [s.id, s.qty]));
+  const items = new Map((await hold(db, taken.map((t) => t.id))).map((i) => [i.id, i]));
   for (const { id, order_id: orderId, qty } of taken) {
-    if (!left.has(id)) continue; // not counted any more
-    left.set(id, left.get(id) + qty);
-    await setQty(db, id, left.get(id));
-    await note(db, { itemId: id, kind: 'return', change: qty, left: left.get(id), orderId, by });
+    const item = items.get(id);
+    const left = round3(item.qty + qty);
+    await setQty(db, item, left, { kind: 'return', orderId, by });
+    item.qty = left;
   }
 }
 
-// Every dish of the shop in the order of the menu; stock null = not counted.
+// What the stock means for the menu: of how many dishes there is enough for
+// ({ id: number }, only dishes that can run out), and which choices of their
+// options are out. Things that do not stop the sale do not count.
+export async function menuStock(db) {
+  const { rows } = await db.query(
+    `SELECT u.menu_item_id, u.option_group, u.option_choice, u.qty::float8 AS each, s.qty::float8 AS stock
+     FROM stock_uses u JOIN stock_items s ON s.id = u.stock_item_id AND s.shop_id = u.shop_id WHERE u.shop_id = $1 AND s.stops_sale`, [db.shopId]);
+  const left = {};
+  const out = new Set();
+  for (const u of rows) {
+    const n = portions(u.stock, u.each);
+    if (!u.option_group) left[u.menu_item_id] = Math.min(n, left[u.menu_item_id] ?? Infinity);
+    else if (!n) out.add(JSON.stringify([u.menu_item_id, u.option_group, u.option_choice]));
+  }
+  return { left, isOut: (menuItemId, group, choice) => out.has(JSON.stringify([menuItemId, group, choice])) };
+}
+
+// ---------- the back office ----------
+// Everything in stock, with the dishes that use it and when it last came in.
 export async function stockList(db) {
   const { rows } = await db.query(
-    `SELECT i.id, i.name, i.image_url, i.available, c.name AS category, s.qty AS stock, s.low_at
-     FROM menu_items i LEFT JOIN categories c ON c.id = i.category_id LEFT JOIN stock s ON s.menu_item_id = i.id AND s.shop_id = i.shop_id
-     WHERE i.shop_id = $1 ORDER BY c.sort_order NULLS LAST, c.id, i.sort_order, i.id`, [db.shopId]);
+    `SELECT ${ITEM}, came.change::float8 AS last_in, came.created_at AS last_in_at,
+       COALESCE((SELECT json_agg(json_build_object('menu_item_id', u.menu_item_id, 'name', i.name, 'option_group', u.option_group,
+           'option_choice', u.option_choice, 'qty', u.qty::float8) ORDER BY u.id)
+         FROM stock_uses u JOIN menu_items i ON i.id = u.menu_item_id AND i.shop_id = u.shop_id
+         WHERE u.shop_id = s.shop_id AND u.stock_item_id = s.id), '[]'::json) AS uses
+     FROM stock_items s LEFT JOIN LATERAL (
+       SELECT c.change, c.created_at FROM stock_changes c
+       WHERE c.shop_id = s.shop_id AND c.stock_item_id = s.id AND c.kind = 'in' ORDER BY c.id DESC LIMIT 1) came ON TRUE
+     WHERE s.shop_id = $1 ORDER BY array_position($2::text[], s.category), s.name, s.id`, [db.shopId, STOCK_GROUPS]);
   return rows;
 }
 
-// How many dishes have run out or soon will, for the number on the tab.
+// How many things have run out or soon will, for the number on the tab.
 export async function countLow(db) {
-  const { rows: [{ n }] } = await db.query('SELECT COUNT(*)::int AS n FROM stock WHERE shop_id = $1 AND qty <= low_at', [db.shopId]);
+  const { rows: [{ n }] } = await db.query('SELECT COUNT(*)::int AS n FROM stock_items WHERE shop_id = $1 AND (qty <= 0 OR qty <= low_at)', [db.shopId]);
   return n;
 }
 
-// Something changed outside the orders: goods came in ('in'), something broke or
-// was eaten ('out'), or somebody counted what there is ('count'). Counting a dish
-// for the first time is how its stock begins.
-export async function changeStock(db, itemId, body, by) {
-  const kind = String(body?.kind ?? '');
-  const dish = await dishById(db, itemId);
-  if (!STOCK_KINDS.includes(kind)) throw httpError(400, 'ประเภทการปรับสต็อกไม่ถูกต้อง');
-  if (kind === 'count') {
-    await db.query('INSERT INTO stock (shop_id, menu_item_id, qty) VALUES ($1, $2, 0) ON CONFLICT (shop_id, menu_item_id) DO NOTHING', [db.shopId, dish.id]);
-  }
-  const [held] = await holdStock(db, [dish.id]);
-  if (!held) throw httpError(409, `ยังไม่ได้เริ่มนับสต็อกของ ${dish.name}`);
-  const [problem] = Object.values(stockErrors({ kind, qty: body.qty, stock: held.qty }));
+const trimmed = (text, max = 60) => String(text ?? '').trim().slice(0, max);
+
+async function cleanItem(db, body = {}, current) {
+  const item = {
+    ...body,
+    uses: (Array.isArray(body.uses) ? body.uses : []).slice(0, 200).map((u) => ({
+      menu_item_id: Number(u?.menu_item_id) || 0, option_group: String(u?.option_group ?? ''), option_choice: String(u?.option_choice ?? ''), qty: u?.qty,
+    })),
+  };
+  const [problem] = Object.values(stockItemErrors(item));
   if (problem) throw httpError(400, problem);
-  const n = parseCount(body.qty);
-  const left = { in: held.qty + n, out: held.qty - n, count: n }[kind];
-  await setQty(db, dish.id, left);
-  await note(db, { itemId: dish.id, kind, change: left - held.qty, left, by, why: String(body.note ?? '').trim().slice(0, 200) });
-  return { id: dish.id, stock: left };
+
+  const ids = [...new Set(item.uses.map((u) => u.menu_item_id))];
+  const { rows: dishes } = await db.query('SELECT id FROM menu_items WHERE shop_id = $1 AND id = ANY($2::int[])', [db.shopId, ids]);
+  if (dishes.length < ids.length) throw httpError(404, 'ไม่พบเมนูที่เลือก อาจถูกลบไปแล้ว');
+  const name = trimmed(item.name, 100);
+  const { rows: twins } = await db.query(
+    'SELECT name FROM stock_items WHERE shop_id = $1 AND lower(name) = lower($2) AND id IS DISTINCT FROM $3', [db.shopId, name, current?.id ?? null]);
+  if (twins[0]) throw httpError(409, `มี "${twins[0].name}" ในสต็อกอยู่แล้ว`);
+  const packSize = parseAmount(item.pack_size);
+  return {
+    fields: [
+      name, STOCK_GROUPS.includes(item.category) ? item.category : STOCK_GROUPS.at(-1), trimmed(item.unit),
+      trimmed(item.pack_name), Number.isNaN(packSize) ? null : packSize, parseAmount(item.low_at) || 0, item.stops_sale !== false,
+    ],
+    uses: item.uses,
+  };
 }
 
-export async function setLowAt(db, itemId, body) {
-  const dish = await dishById(db, itemId);
-  const lowAt = parseCount(body?.low_at);
-  if (Number.isNaN(lowAt)) throw httpError(400, 'จำนวนที่ให้เตือนต้องเป็นจำนวนเต็ม 0 ขึ้นไป');
-  const { rows } = await db.query(
-    'UPDATE stock SET low_at = $3 WHERE shop_id = $1 AND menu_item_id = $2 RETURNING menu_item_id AS id, low_at', [db.shopId, dish.id, lowAt]);
-  if (!rows[0]) throw httpError(409, `ยังไม่ได้เริ่มนับสต็อกของ ${dish.name}`);
-  return rows[0];
+async function saveUses(db, itemId, uses) {
+  await db.query('DELETE FROM stock_uses WHERE shop_id = $1 AND stock_item_id = $2', [db.shopId, itemId]);
+  for (const u of uses) {
+    await db.query(
+      'INSERT INTO stock_uses (shop_id, stock_item_id, menu_item_id, option_group, option_choice, qty) VALUES ($1,$2,$3,$4,$5,$6)',
+      [db.shopId, itemId, u.menu_item_id, u.option_group, u.option_choice, parseAmount(u.qty)]);
+  }
 }
 
-// The dish can be sold without end again. Its history stays.
-export async function stopCounting(db, itemId) {
-  const dish = await dishById(db, itemId);
-  await db.query('DELETE FROM stock WHERE shop_id = $1 AND menu_item_id = $2', [db.shopId, dish.id]);
+export async function addStockItem(db, body, by) {
+  const { fields, uses } = await cleanItem(db, body);
+  const qty = trimmed(body.qty) ? parseAmount(body.qty) : 0;
+  if (Number.isNaN(qty)) throw httpError(400, 'จำนวนที่มีอยู่ไม่ถูกต้อง');
+  const { rows: [{ id }] } = await db.query(
+    `INSERT INTO stock_items (shop_id, name, category, unit, pack_name, pack_size, low_at, stops_sale)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [db.shopId, ...fields]);
+  await saveUses(db, id, uses);
+  await setQty(db, { id, qty: 0 }, qty, { kind: 'count', by });
+  return itemById(db, id);
+}
+
+export async function editStockItem(db, itemId, body) {
+  const current = await itemById(db, itemId, 'FOR UPDATE');
+  const { fields, uses } = await cleanItem(db, body, current);
+  await db.query(
+    `UPDATE stock_items SET name=$3, category=$4, unit=$5, pack_name=$6, pack_size=$7, low_at=$8, stops_sale=$9 WHERE shop_id = $1 AND id = $2`,
+    [db.shopId, current.id, ...fields]);
+  await saveUses(db, current.id, uses);
+  return itemById(db, current.id);
+}
+
+export async function deleteStockItem(db, itemId) {
+  const { id } = await itemById(db, itemId, 'FOR UPDATE');
+  await db.query('DELETE FROM stock_items WHERE shop_id = $1 AND id = $2', [db.shopId, id]);
   return { ok: true };
 }
 
-// The last changes of one dish, newest first.
+// Something changed outside the orders: goods came in ('in'), something broke or
+// was used up ('out'), or somebody counted what there is ('count').
+export async function changeStock(db, itemId, body, by) {
+  const item = await itemById(db, itemId, 'FOR UPDATE');
+  const kind = String(body?.kind ?? '');
+  if (!STOCK_KINDS.includes(kind)) throw httpError(400, 'ประเภทการปรับสต็อกไม่ถูกต้อง');
+  const problem = changeError(item, kind, body.qty);
+  if (problem) throw httpError(400, problem);
+  const n = parseAmount(body.qty);
+  const left = round3({ in: item.qty + n, out: item.qty - n, count: n }[kind]);
+  await setQty(db, item, left, { kind, by, note: trimmed(body.note, 200) });
+  return { ...item, qty: left };
+}
+
+// The last changes, newest first.
 export async function stockHistory(db, itemId) {
-  const dish = await dishById(db, itemId);
+  const item = await itemById(db, itemId);
   const { rows } = await db.query(
-    `SELECT m.id, m.kind, m.change, m.left_after, m.by_name, m.note, m.created_at, o.order_no
-     FROM stock_moves m LEFT JOIN orders o ON o.id = m.order_id AND o.shop_id = m.shop_id
-     WHERE m.shop_id = $1 AND m.menu_item_id = $2 ORDER BY m.id DESC LIMIT ${HISTORY}`, [db.shopId, dish.id]);
+    `SELECT c.id, c.kind, c.change::float8 AS change, c.left_after::float8 AS left_after, c.by_name, c.note, c.created_at, o.order_no
+     FROM stock_changes c LEFT JOIN orders o ON o.id = c.order_id AND o.shop_id = c.shop_id
+     WHERE c.shop_id = $1 AND c.stock_item_id = $2 ORDER BY c.id DESC LIMIT ${HISTORY}`, [db.shopId, item.id]);
   return rows;
 }

@@ -156,6 +156,7 @@ input:focus, select:focus { outline: 2px solid var(--focus); outline-offset: -1p
 /* A choice with a radio button or a checkbox: options of a dish, how to pay. */
 .opt { display: flex; align-items: center; gap: var(--space-md); min-height: var(--tap); padding: var(--space-sm) var(--space-md); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--card); cursor: pointer; }
 .opt:has(:checked) { border-color: var(--brand); background: var(--brand-soft); }
+.opt-out { background: var(--soft); color: var(--muted); cursor: not-allowed; }
 .check { display: inline-flex; align-items: center; gap: var(--space-sm); min-height: var(--tap); }
 
 .toggle { display: inline-flex; align-items: center; gap: var(--space-sm); min-height: var(--tap); padding: 0; border: 0; border-radius: var(--radius-sm); background: none; font-size: var(--text-sm); font-weight: var(--label); cursor: pointer; }
@@ -407,9 +408,16 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
 .item-controls .toggle { min-width: 116px; margin-left: var(--space-sm); }
 .sold-out .menu-img, .sold-out .item-text, .sold-out .item-price { opacity: .5; }
 .sold-out .toggle .toggle-text { color: var(--danger); }
-.stock-left { min-width: 84px; text-align: right; white-space: nowrap; }
+.stock-left { min-width: 110px; text-align: right; white-space: nowrap; }
 .stock-left strong { font-size: var(--text-lg); font-weight: var(--amount); }
-.stock-controls { min-width: 252px; gap: var(--space-xs); }
+.amount { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-md); min-width: 0; margin: 0; padding: 0; border: 0; }
+.amount legend { padding: 0 0 var(--space-xs); color: var(--muted); font-size: var(--text-sm); font-weight: var(--label); }
+.amount label, .pack { display: flex; align-items: center; gap: var(--space-sm); flex: 1 1 130px; min-width: 0; }
+.amount input, .pack input { flex: 1; width: 100%; }
+.amount span, .pack span { flex-shrink: 0; }
+.stock-use { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; align-items: center; }
+.stock-use > select:first-child:not(:has(+ select)) { grid-column: span 2; }
+.stock-use .field-error { grid-column: 1 / -1; }
 .stock-moves { margin: 0; }
 .stock-moves li { display: flex; align-items: center; gap: var(--space-md); padding: var(--space-sm) 0; border-bottom: 1px solid var(--line); }
 .alert-count.low { background: var(--warn); }
@@ -615,6 +623,8 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
   .grid { font-size: var(--text-sm); }
   .form-grid, .report-grid { grid-template-columns: minmax(0, 1fr); }
   .span2 { grid-column: auto; }
+  .stock-use { grid-template-columns: minmax(0, 1fr) auto; }
+  .stock-use > select, .stock-use > select:first-child:not(:has(+ select)) { grid-column: 1 / -1; }
   .item-row { flex-wrap: wrap; row-gap: var(--space-xs); }
   .item-price { min-width: 0; }
   .staff-row { grid-template-columns: minmax(0, 1fr) auto; }

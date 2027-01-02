@@ -58,7 +58,7 @@ function Layout({ me, info, base, logout, expired }) {
                 <Icon name={name} size={22} />
                 <span>{label}</span>
                 {name === 'tables' && tablesCalling > 0 && <span className="alert-count" title="โต๊ะที่เรียกอยู่">{tablesCalling}</span>}
-                {name === 'stock' && lowStock > 0 && <span className="alert-count low" title="เมนูที่ใกล้หมดหรือหมด">{lowStock}</span>}
+                {name === 'stock' && lowStock > 0 && <span className="alert-count low" title="ของที่ใกล้หมดหรือหมด">{lowStock}</span>}
               </NavLink>
             ))}
           </nav>

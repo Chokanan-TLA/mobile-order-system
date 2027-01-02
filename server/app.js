@@ -12,7 +12,9 @@ import { deleteUnusedImages, imageById, saveImage } from './images.js';
 import { billWithPayment, loadSettings, saveSettings, settingPicture } from './settings.js';
 import * as platform from './platform.js';
 import { allow, allowPlatform } from './staff.js';
-import { changeStock, countLow, returnStock, setLowAt, stockHistory, stockList, stopCounting, takeStock } from './stock.js';
+import {
+  addStockItem, changeStock, countLow, deleteStockItem, editStockItem, menuStock, returnStock, stockHistory, stockList, takeStock,
+} from './stock.js';
 import { isWhole, itemErrors } from '../shared/menuItem.js';
 import { parseMoney, sumMoney } from '../shared/money.js';
 
@@ -80,25 +82,26 @@ api.get('/health', async (_req, res) => {
 async function menuOf(db) {
   const { rows: categories } = await db.query('SELECT id, name, sort_order FROM categories WHERE shop_id = $1 ORDER BY sort_order, id', [db.shopId]);
   const { rows: items } = await db.query(`
-    SELECT i.id, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order, s.qty AS stock, s.low_at
-    FROM menu_items i LEFT JOIN categories c ON c.id = i.category_id LEFT JOIN stock s ON s.menu_item_id = i.id AND s.shop_id = i.shop_id
+    SELECT i.id, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order
+    FROM menu_items i LEFT JOIN categories c ON c.id = i.category_id
     WHERE i.shop_id = $1
     ORDER BY c.sort_order NULLS LAST, c.id, i.sort_order, i.id`, [db.shopId]);
   const { shop_name: name, logo_url } = await loadSettings(db);
   return { shop: { name, logo_url }, categories, items };
 }
 
-// Customers see that a dish is sold out, whether staff said so or the stock did,
-// and how many are left once there are only a few.
+// Customers see what is sold out, whether staff said so or the stock did, and how
+// many of a dish are left once there are only a few.
 const FEW = 10;
 api.get('/tables/:token/menu', live, forTable(async (db) => {
   const menu = await menuOf(db);
-  return {
-    ...menu,
-    items: menu.items.map(({ stock, low_at, ...item }) => ({
-      ...item, available: item.available && stock !== 0, left: stock !== null && stock <= FEW ? stock : null,
-    })),
-  };
+  const stock = await menuStock(db);
+  const items = menu.items.map((item) => {
+    const left = stock.left[item.id];
+    const options = item.options.map((g) => ({ ...g, choices: g.choices.map((c) => (stock.isOut(item.id, g.name, c.name) ? { ...c, out: true } : c)) }));
+    return { ...item, options, available: item.available && left !== 0, left: left <= FEW ? left : null };
+  });
+  return { ...menu, items };
 }));
 
 // Sends a picture that is kept in the settings. Its address changes with the
@@ -290,7 +293,12 @@ admin.get('/live', live, forStaff('bills', async (db, req) => ({
   low_stock: can(req, 'stock') ? await countLow(db) : 0,
 })));
 
-admin.get('/menu', forStaff('available', menuOf));
+// left: for how many there is enough in stock, null when nothing limits the dish.
+admin.get('/menu', forStaff('available', async (db) => {
+  const menu = await menuOf(db);
+  const { left } = await menuStock(db);
+  return { ...menu, items: menu.items.map((item) => ({ ...item, left: left[item.id] ?? null })) };
+}));
 
 admin.get('/categories', forStaff('available', async (db) =>
   (await db.query('SELECT * FROM categories WHERE shop_id = $1 ORDER BY sort_order, id', [db.shopId])).rows));
@@ -427,8 +435,13 @@ admin.delete('/items/:id', forStaff('menu', async (db, req) => {
 
 // ---------- staff: stock ----------
 admin.get('/stock', forStaff('stock', stockList));
-admin.put('/stock/:id', forStaff('stock', (db, req) => setLowAt(db, id(req), req.body)));
-admin.delete('/stock/:id', forStaff('stock', (db, req) => stopCounting(db, id(req))));
+admin.post('/stock', forStaff('stock', async (db, req, res) => {
+  const item = await addStockItem(db, req.body, req.staff.name);
+  res.status(201);
+  return item;
+}));
+admin.put('/stock/:id', forStaff('stock', (db, req) => editStockItem(db, id(req), req.body)));
+admin.delete('/stock/:id', forStaff('stock', (db, req) => deleteStockItem(db, id(req))));
 admin.get('/stock/:id/moves', forStaff('stock', (db, req) => stockHistory(db, id(req))));
 admin.post('/stock/:id/moves', forStaff('stock', (db, req) => changeStock(db, id(req), req.body, req.staff.name)));
 

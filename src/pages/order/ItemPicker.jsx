@@ -11,7 +11,7 @@ import { unitPrice } from './useCart.js';
 export default function ItemPicker({ item, max, onClose, onAdd }) {
   const groups = item.options;
   const [choices, setChoices] = useState(() =>
-    Object.fromEntries(groups.map((g, gi) => [gi, g.required && g.max === 1 ? [0] : []])),
+    Object.fromEntries(groups.map((g, gi) => [gi, g.required && g.max === 1 ? [g.choices.findIndex((c) => !c.out)].filter((ci) => ci >= 0) : []])),
   );
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState('');
@@ -55,10 +55,11 @@ export default function ItemPicker({ item, max, onClose, onAdd }) {
           {g.choices.map((c, ci) => {
             const on = choices[gi].includes(ci);
             return (
-              <label key={ci} className="opt">
+              <label key={ci} className={`opt ${c.out ? 'opt-out' : ''}`}>
                 {/* A chosen radio button only reacts to onClick. */}
-                <input type={g.max === 1 ? 'radio' : 'checkbox'} name={`g${gi}`} checked={on} onChange={() => toggle(gi, ci)} onClick={() => g.max === 1 && !g.required && on && toggle(gi, ci)} />
+                <input type={g.max === 1 ? 'radio' : 'checkbox'} name={`g${gi}`} checked={on} disabled={c.out} onChange={() => toggle(gi, ci)} onClick={() => g.max === 1 && !g.required && on && toggle(gi, ci)} />
                 <span className="grow">{c.name}</span>
+                {c.out && <span className="muted small">หมด</span>}
                 {c.price > 0 && <span className="muted">+{baht(c.price)}</span>}
               </label>
             );

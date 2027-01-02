@@ -19,9 +19,10 @@ test.beforeAll(async ({ request }) => {
     const o = await order(request, table, 'ข้าวกะเพรา', 2, { note: 'ไม่ใส่ผักชี ขอน้ำปลาพริกแยกถ้วยมาด้วยนะครับ' });
     await setStatus(request, o, status);
   }
-  for (const [i, { id }] of (await api(request, 'GET', '/admin/stock')).slice(0, 2).entries()) {
-    await api(request, 'POST', `/admin/stock/${id}/moves`, { kind: 'count', qty: [99_000, 4][i] });
-  }
+  const [dish] = (await api(request, 'GET', '/admin/menu')).items;
+  const uses = ['หมู', 'กุ้ง'].map((choice) => ({ menu_item_id: dish.id, option_group: 'เลือกเนื้อสัตว์', option_choice: choice, qty: 0.125 }));
+  const beer = { name: 'เบียร์ขวดใหญ่ตราช้างสามเชือก (ฝากขายจากร้านข้างๆ)', unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, qty: 1_234_567, low_at: 2_000_000, uses };
+  await api(request, 'POST', '/admin/stock', beer);
   await callStaff(request, table, 'bill');
   await callStaff(request, table, 'waiter');
 });
@@ -62,6 +63,9 @@ for (const [width, height] of SIZES) {
       await check(page, 'cash');
 
       await page.goto('/admin/stock');
+      await page.getByRole('button', { name: 'แก้ไข' }).first().click();
+      await check(page, 'something in stock');
+      await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'ปรับสต็อก' }).first().click();
       await check(page, 'changing the stock');
       await page.keyboard.press('Escape');

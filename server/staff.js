@@ -9,7 +9,7 @@ import { hashOf } from './secrets.js';
 // bills      taking payments, printing bills again
 // void       what makes money disappear: cancelling a bill, or orders that are being made or were paid
 // menu       dishes, prices, categories, tables and their QR codes
-// stock      how many of a dish are left
+// stock      what is in stock and what dishes take from it
 // sales      looking at and downloading the sales
 // settings   the shop's name, logo and PromptPay
 // staff      cashiers, kitchen staff and devices

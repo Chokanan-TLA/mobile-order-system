@@ -13,6 +13,8 @@ const describe = (item, choices) =>
 function problemWith(line, item) {
   if (!item) return 'ไม่มีเมนูนี้แล้ว';
   if (!item.available) return 'หมดแล้ว';
+  const out = item.options.flatMap((g, gi) => (line.choices[gi] || []).map((ci) => g.choices[ci])).find((c) => c?.out);
+  if (out) return `${out.name} หมดแล้ว กรุณาลบแล้วเลือกใหม่`;
   const changed = line.picked && line.picked.join() !== describe(item, line.choices).join();
   const incomplete = item.options.some((g, gi) => g.required && !line.choices[gi]?.length);
   return changed || incomplete ? 'ตัวเลือกของเมนูนี้เปลี่ยนไป กรุณาลบแล้วเลือกใหม่' : '';
