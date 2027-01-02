@@ -66,12 +66,13 @@ h1 { font-size: var(--text-xl); }
 h2 { font-size: var(--text-lg); }
 h3 { font-size: var(--text-md); }
 a { color: var(--brand); }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 /* 16px: an iPhone zooms in on anything smaller */
-input, select { min-width: 0; min-height: var(--tap); padding: var(--space-sm) var(--space-md); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--card); font-size: var(--text-md); }
+input, select, textarea { min-width: 0; min-height: var(--tap); padding: var(--space-sm) var(--space-md); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--card); font-size: var(--text-md); }
 select { appearance: none; padding-right: calc(var(--space-2xl) + var(--space-xs)); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b645e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right var(--space-sm) center; background-size: 20px; text-overflow: ellipsis; cursor: pointer; }
 input[type="checkbox"], input[type="radio"] { min-height: 0; width: 20px; height: 20px; margin: 0; flex-shrink: 0; accent-color: var(--brand); }
-input:focus, select:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
+textarea { resize: vertical; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* ---------- small helpers ---------- */
@@ -245,6 +246,15 @@ span.logo { display: grid; place-items: center; background: var(--brand); color:
 .not-bound > * { margin: 0; }
 .not-bound ol { display: grid; gap: var(--space-sm); padding-left: var(--space-xl); }
 .other-ways { display: grid; padding-top: var(--space-sm); border-top: 1px solid var(--line); }
+
+/* ---------- asking for a shop ---------- */
+.apply { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); }
+main.apply { max-width: 640px; margin: 0 auto; padding: var(--space-xl) var(--space-lg) var(--space-2xl); }
+.apply p, .apply h2 { margin: 0; }
+.apply .form-grid { align-items: start; }
+.apply-notice { display: grid; gap: var(--space-xs); margin: 0; padding-left: var(--space-xl); color: var(--muted); font-size: var(--text-sm); }
+.status-box { width: min(420px, 100%); justify-items: center; }
+.status-box .note-box { width: 100%; text-align: left; text-wrap: wrap; overflow-wrap: anywhere; }
 
 /* ---------- customer ---------- */
 /* The bars reach the edges of the screen. What is in them and below them has the
@@ -456,8 +466,12 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
 .staff-actions { display: flex; justify-content: flex-end; gap: var(--space-sm); }
 .shop-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); padding: var(--space-lg); }
 .shop-card .page-head { flex-wrap: nowrap; }
+.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0; }
+.facts dt { color: var(--muted); font-size: var(--text-sm); line-height: 1.8; }
+.facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.facts .link { max-width: 100%; justify-content: flex-start; padding: 0; overflow-wrap: anywhere; }
 .admin.platform { --nav-h: 0px; } /* no navigation at the bottom */
-.slug-address { overflow-wrap: anywhere; }
+.slug-address { font-size: var(--text-sm); overflow-wrap: anywhere; }
 .device-list { margin: 0; }
 .device-list li { display: flex; align-items: center; gap: var(--space-md); padding: var(--space-sm) 0; border-top: 1px solid var(--line); }
 .device-list .item-text { flex: 1; }

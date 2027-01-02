@@ -6,6 +6,7 @@ import Order from './pages/Order.jsx';
 import Kitchen from './pages/Kitchen.jsx';
 import Admin from './pages/Admin.jsx';
 import { SetPassword, Setup } from './pages/Account.jsx';
+import { Apply, ApplyStatus } from './pages/Apply.jsx';
 import Platform from './pages/Platform.jsx';
 import MenuPage from './pages/admin/MenuPage.jsx';
 import CategoriesPage from './pages/admin/CategoriesPage.jsx';
@@ -25,6 +26,9 @@ const router = createBrowserRouter([
   { path: '/t/:token', element: <Order /> },
   { path: '/s/:slug/kitchen', element: <Kitchen /> },
   { path: '/platform', element: <Platform /> },
+  { path: '/platform/applications', element: <Platform page="applications" /> },
+  { path: '/apply', element: <Apply /> },
+  { path: '/apply/status', element: <ApplyStatus /> },
   { path: '/setup', element: <Setup /> },
   { path: '/set-password', element: <SetPassword /> },
   {

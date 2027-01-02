@@ -1,6 +1,6 @@
 // Database layer: Postgres (Neon or any Postgres) when DATABASE_URL is set,
 // otherwise an embedded PGlite database for local development.
-import { linkOldBills, migrate, SHOP_ROLE } from './schema.js';
+import { forgetOldApplications, linkOldBills, migrate, SHOP_ROLE } from './schema.js';
 
 let clientPromise;
 
@@ -60,6 +60,7 @@ async function init() {
   const client = await createClient();
   await migrate(client);
   await linkOldBills(client);
+  await forgetOldApplications(client);
   return client;
 }
 

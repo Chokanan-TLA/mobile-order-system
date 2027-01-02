@@ -1,4 +1,5 @@
 import { addSampleMenu } from './sampleMenu.js';
+import { KEEP_DAYS } from '../shared/application.js';
 
 // The tables as first released. Every statement is safe to run again, so this
 // also works on databases created before the migrations list below existed.
@@ -447,6 +448,40 @@ export const MIGRATIONS = [
       'CREATE UNIQUE INDEX stock_uses_choice_idx ON stock_uses(shop_id, stock_item_id, menu_item_id, option_choice_id)',
     ],
   },
+  // 011 to 014 are the stock.
+  {
+    // People who ask for a shop (applications.js). The shop role gets no rights on it.
+    id: '015-shop-applications',
+    busy: ['shops'],
+    sql: [
+      // token_hash: of the secret that the applicant got. status: 'pending' | 'approved' | 'rejected'.
+      // What came of it: opened_shop_id, its owner (user_id), and whether that account was made for it.
+      `CREATE TABLE shop_applications (
+        id SERIAL PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+        shop_name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        province TEXT NOT NULL,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        email TEXT NOT NULL,
+        line_id TEXT NOT NULL DEFAULT '',
+        table_count TEXT NOT NULL DEFAULT '',
+        page_url TEXT NOT NULL DEFAULT '',
+        message TEXT NOT NULL DEFAULT '',
+        consent_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        reason TEXT NOT NULL DEFAULT '',
+        decided_at TIMESTAMPTZ,
+        decided_by INTEGER REFERENCES users(id),
+        opened_shop_id INTEGER REFERENCES shops(id),
+        user_id INTEGER REFERENCES users(id),
+        new_account BOOLEAN NOT NULL DEFAULT FALSE
+      )`,
+      'CREATE INDEX shop_applications_status_idx ON shop_applications(status)',
+    ],
+  },
 ];
 
 const isEmpty = async (db) =>
@@ -512,3 +547,8 @@ export const linkOldBills = (db) =>
     WHERE o.bill_id IS NULL AND o.status <> 'cancelled' AND o.table_id = b.table_id
       AND o.created_at >= b.opened_at AND o.created_at <= b.paid_at
       AND NOT EXISTS (SELECT 1 FROM orders linked WHERE linked.bill_id = b.id)`);
+
+// What /apply promises: an application that was turned down is not kept for good.
+// At every start, which is many times a day.
+export const forgetOldApplications = (db) =>
+  db.query(`DELETE FROM shop_applications WHERE status = 'rejected' AND decided_at < now() - $1 * INTERVAL '1 day'`, [KEEP_DAYS]);

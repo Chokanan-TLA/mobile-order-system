@@ -9,6 +9,7 @@ export default function Home() {
         <a className="btn primary" href="/kitchen"><Icon name="kitchen" />หน้าจอครัว (KDS)</a>
         <a className="btn secondary" href="/admin"><Icon name="store" />หลังร้าน (Admin)</a>
       </div>
+      <p className="muted">มีร้านอาหารและอยากใช้ระบบนี้? <a className="link" href="/apply">สมัครเปิดร้าน</a></p>
     </div>
   );
 }
