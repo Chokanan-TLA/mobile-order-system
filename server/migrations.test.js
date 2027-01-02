@@ -196,8 +196,9 @@ test('every table with data of a shop says whose it is', async () => {
     LEFT JOIN information_schema.columns c ON c.table_schema = t.table_schema AND c.table_name = t.table_name AND c.column_name = 'shop_id'
     WHERE t.table_schema = 'public' ORDER BY 1`);
   assert.deepEqual(tables.filter((t) => t.is_nullable === 'NO').map((t) => t.name), [...SHOP_TABLES, 'devices', 'password_links', 'sessions', 'shop_members'].sort());
-  // Not of one shop: the shops themselves, people (who can work in several) and what was done on the platform.
-  assert.deepEqual(tables.filter((t) => t.is_nullable !== 'NO').map((t) => t.name), ['audit_logs', 'schema_migrations', 'shops', 'sign_in_tries', 'users']);
+  // Not of one shop: the shops themselves, people (who can work in several) and what was done on the platform,
+  // and people who ask for a shop.
+  assert.deepEqual(tables.filter((t) => t.is_nullable !== 'NO').map((t) => t.name), ['audit_logs', 'schema_migrations', 'shop_applications', 'shops', 'sign_in_tries', 'users']);
 });
 
 test('people can work in several shops, with one role in each', async () => {

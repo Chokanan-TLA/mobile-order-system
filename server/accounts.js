@@ -91,6 +91,8 @@ export async function sessionInfo(req) {
          WHERE m.shop_id = $1 AND m.role = ANY($2::text[]) ORDER BY u.name, u.id`, [here.shop_id, WITH_PIN])).rows,
     },
     setup: atFirst && await canSetUp(),
+    // How many people wait for an answer about a shop (applications.js).
+    applications: who?.platform ? (await query(`SELECT COUNT(*)::int AS n FROM shop_applications WHERE status = 'pending'`)).rows[0].n : 0,
     // Whether they can make themselves the platform admin (claim in platform.js).
     claim: Boolean(who) && codeIsSet() && await mayClaim({ query }, who.userId),
   };

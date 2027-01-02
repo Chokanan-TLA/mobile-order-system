@@ -119,8 +119,12 @@ const CASES = {
   'POST /staff/setup': NOT_OF_A_SHOP, // the first shop only, see accounts.test.js
   'GET /images/:id': NOT_OF_A_SHOP, // whoever knows the address, like any picture on the web
   // All shops together, see platform.test.js.
-  ...Object.fromEntries(['GET /', 'POST /claim', 'POST /shops', 'PUT /shops/:id/slug', 'PUT /shops/:id/status', 'POST /shops/:id/link', 'POST /shops/:id/view']
+  ...Object.fromEntries(['GET /', 'POST /claim', 'POST /shops', 'PUT /shops/:id/slug', 'PUT /shops/:id/status', 'POST /shops/:id/link', 'POST /shops/:id/view',
+    'GET /applications', 'POST /applications/:id/approve', 'POST /applications/:id/reject', 'POST /applications/:id/reopen', 'DELETE /applications/:id']
     .map((address) => [address.replace(' ', ' /platform'), NOT_OF_A_SHOP])),
+
+  // Of people who have no shop yet, see applications.test.js.
+  ...Object.fromEntries(['', '/mine', '/password', '/withdraw'].map((path) => [`POST /applications${path}`, NOT_OF_A_SHOP])),
 
   'GET /shops/:shop/logo': picture('logo'),
   'GET /shops/:shop/qr-image': picture('qr-image'),
@@ -339,7 +343,7 @@ test('a query that forgets its shop reaches only the rows of the shop it runs in
       assert.deepEqual(left, TABLES.map((name) => theirs[name].length));
       throw new Error('put everything back');
     }), /put everything back/);
-    for (const name of ['shops', 'users', 'sign_in_tries', ...ACCOUNT_TABLES]) {
+    for (const name of ['shops', 'users', 'sign_in_tries', 'shop_applications', ...ACCOUNT_TABLES]) {
       await assert.rejects(inShop(shop.id, (db) => db.query(`SELECT * FROM ${name}`)), /permission denied/, name);
     }
   }

@@ -8,7 +8,8 @@ const WAIT_MINUTES = 15;
 // Counts a try before it is checked, so that many at the same moment count as
 // well. After `most` tries the wait starts, also for the right answer. `limits`
 // is { what is tried: most }. Call the returned function when it was right.
-export async function countTry(limits) {
+const TOO_MANY = (minutes) => `ใส่ผิดหลายครั้งเกินไป รออีก ${minutes} นาทีแล้วลองใหม่`;
+export async function countTry(limits, tooMany = TOO_MANY) {
   const names = Object.keys(limits);
   for (const name of names) {
     const { rows: [t] } = await query(
@@ -19,7 +20,7 @@ export async function countTry(limits) {
        RETURNING tries, CEIL(EXTRACT(EPOCH FROM until - now()) / 60)::int AS minutes`,
       [hashOf(name), limits[name], WAIT_MINUTES],
     );
-    if (t.tries > limits[name]) throw httpError(429, `ใส่ผิดหลายครั้งเกินไป รออีก ${Math.max(1, t.minutes)} นาทีแล้วลองใหม่`);
+    if (t.tries > limits[name]) throw httpError(429, tooMany(Math.max(1, t.minutes)));
   }
   return () => forgetTries(...names);
 }

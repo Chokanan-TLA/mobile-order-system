@@ -1,5 +1,6 @@
 import express from 'express';
 import * as accounts from './accounts.js';
+import * as applications from './applications.js';
 import { inShop, query } from './db.js';
 import { newToken } from './token.js';
 import { priceLine, httpError, ORDER_STATUSES } from './pricing.js';
@@ -513,6 +514,18 @@ shops.put('/shops/:id/status', allowPlatform, account(platform.setStatus));
 shops.post('/shops/:id/link', allowPlatform, account(platform.linkForOwner));
 shops.post('/shops/:id/view', allowPlatform, account(platform.viewShop));
 shops.post('/claim', account(platform.claim));
+shops.get('/applications', allowPlatform, account(applications.listApplications));
+shops.post('/applications/:id/approve', allowPlatform, account(applications.approve));
+shops.post('/applications/:id/reject', allowPlatform, account(applications.reject));
+shops.post('/applications/:id/reopen', allowPlatform, account(applications.reopen));
+shops.delete('/applications/:id', allowPlatform, account(applications.remove));
+
+// ---------- public: asking for a shop ----------
+// The secret of an application is in the body, because addresses end up in logs.
+api.post('/applications', account(applications.apply));
+api.post('/applications/mine', account(applications.myApplication));
+api.post('/applications/password', account(applications.myPasswordLink));
+api.post('/applications/withdraw', account(applications.withdraw));
 
 api.use('/admin', admin);
 api.use('/platform', shops);
