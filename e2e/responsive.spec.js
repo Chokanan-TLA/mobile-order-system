@@ -21,7 +21,8 @@ test.beforeAll(async ({ request }) => {
   }
   const [dish] = (await api(request, 'GET', '/admin/menu')).items;
   const uses = ['หมู', 'กุ้ง'].map((choice) => ({ menu_item_id: dish.id, option_group: 'เลือกเนื้อสัตว์', option_choice: choice, qty: 0.125 }));
-  const beer = { name: 'เบียร์ขวดใหญ่ตราช้างสามเชือก (ฝากขายจากร้านข้างๆ)', unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, qty: 1_234_567, low_at: 2_000_000, uses };
+  // A worker may come here more than once, and no two things have the same name.
+  const beer = { name: `เบียร์ขวดใหญ่ตราช้างสามเชือก (ฝากขายจากร้านข้างๆ) ${Date.now()}`, unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, qty: 1_234_567, low_at: 2_000_000, uses };
   await api(request, 'POST', '/admin/stock', beer);
   await callStaff(request, table, 'bill');
   await callStaff(request, table, 'waiter');
