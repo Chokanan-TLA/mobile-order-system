@@ -9,14 +9,15 @@ import { hashOf } from './secrets.js';
 // bills      taking payments, printing bills again
 // void       what makes money disappear: cancelling a bill, or orders that are being made or were paid
 // menu       dishes, prices, categories, tables and their QR codes
+// stock      how many of a dish are left
 // sales      looking at and downloading the sales
 // settings   the shop's name, logo and PromptPay
 // staff      cashiers, kitchen staff and devices
 // managers   owners and managers
-const PERMISSIONS = ['kitchen', 'available', 'bills', 'void', 'menu', 'sales', 'settings', 'staff', 'managers'];
+const PERMISSIONS = ['kitchen', 'available', 'bills', 'void', 'menu', 'stock', 'sales', 'settings', 'staff', 'managers'];
 export const ROLES = {
   owner: PERMISSIONS,
-  manager: ['kitchen', 'available', 'bills', 'void', 'menu', 'sales', 'staff'],
+  manager: ['kitchen', 'available', 'bills', 'void', 'menu', 'stock', 'sales', 'staff'],
   cashier: ['kitchen', 'available', 'bills'],
   kitchen: ['kitchen'],
 };

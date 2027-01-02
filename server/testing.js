@@ -35,6 +35,7 @@ export const get = async (path) => (await request('GET', path)).body;
 export const post = (path, body = {}) => request('POST', path, body);
 export const put = (path, body = {}) => request('PUT', path, body);
 export const patch = (path, body = {}) => request('PATCH', path, body);
+export const del = (path) => request('DELETE', path);
 export const sql = async (text, params) => (await query(text, params)).rows;
 
 export const newTable = async (name) => (await post('/admin/tables', { name })).body;

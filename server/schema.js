@@ -330,6 +330,42 @@ export const MIGRATIONS = [
       'ALTER TABLE sessions ADD COLUMN viewing_shop_id INTEGER REFERENCES shops(id), ADD COLUMN viewing_until TIMESTAMPTZ',
     ],
   },
+  {
+    // How many of a dish are left (stock.js). The version before knows nothing of
+    // it: while that one runs, orders take nothing from the stock.
+    id: '011-stock',
+    busy: ['shops', 'menu_items', 'orders'],
+    sql: [
+      // No row = this dish is not counted. low_at: warn when this many or fewer are left.
+      `CREATE TABLE stock (
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        menu_item_id INTEGER NOT NULL,
+        qty INTEGER NOT NULL CHECK (qty >= 0),
+        low_at INTEGER NOT NULL DEFAULT 5,
+        PRIMARY KEY (shop_id, menu_item_id),
+        FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE
+      )`,
+      // Every change. kind: 'in' | 'out' | 'count' by hand, 'order' | 'return' by an order.
+      `CREATE TABLE stock_moves (
+        id SERIAL PRIMARY KEY,
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        menu_item_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        change INTEGER NOT NULL,
+        left_after INTEGER NOT NULL,
+        order_id INTEGER,
+        by_name TEXT,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (shop_id, order_id) REFERENCES orders(shop_id, id) ON DELETE CASCADE
+      )`,
+      'CREATE INDEX stock_moves_item_idx ON stock_moves(shop_id, menu_item_id, id)',
+      'CREATE INDEX stock_moves_order_idx ON stock_moves(shop_id, order_id)',
+      ...['stock', 'stock_moves'].flatMap(rowSecurity),
+      `GRANT USAGE ON SEQUENCE stock_moves_id_seq TO ${SHOP_ROLE}`,
+    ],
+  },
 ];
 
 const isEmpty = async (db) =>

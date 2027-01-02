@@ -4,6 +4,7 @@
 export const TABS = [
   { name: 'menu', label: 'เมนู', pages: [['menu', '', 'available']] },
   { name: 'categories', label: 'หมวดหมู่', pages: [['categories', '', 'menu']] },
+  { name: 'stock', label: 'สต็อก', pages: [['stock', '', 'stock']] },
   { name: 'tables', label: 'โต๊ะ', pages: [['tables', 'สถานะโต๊ะ', 'bills'], ['tables/qr', 'จัดการ QR', 'menu']] },
   { name: 'sales', label: 'ยอดขาย', pages: [['sales', 'สรุปยอดขาย', 'sales'], ['sales/bills', 'ประวัติบิล', 'bills']] },
   { name: 'staff', label: 'พนักงาน', pages: [['staff', '', 'staff']] },

@@ -265,6 +265,7 @@ span.logo { display: grid; place-items: center; background: var(--brand); color:
 .menu-info { flex: 1; min-width: 0; display: grid; gap: var(--space-xs); }
 .menu-name { font-weight: var(--strong); line-height: 1.35; }
 .menu-price { color: var(--brand); font-weight: var(--amount); line-height: 1.35; }
+.menu-left { margin-left: var(--space-sm); color: var(--warn); font-size: var(--text-sm); font-weight: var(--label); }
 .soldout { opacity: .55; cursor: not-allowed; }
 .soldout .menu-price { color: var(--muted); }
 .add-btn { flex-shrink: 0; width: 36px; height: 36px; margin-right: var(--space-xs); display: grid; place-items: center; border-radius: 50%; background: var(--brand-soft); color: var(--brand); }
@@ -406,6 +407,12 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
 .item-controls .toggle { min-width: 116px; margin-left: var(--space-sm); }
 .sold-out .menu-img, .sold-out .item-text, .sold-out .item-price { opacity: .5; }
 .sold-out .toggle .toggle-text { color: var(--danger); }
+.stock-left { min-width: 84px; text-align: right; white-space: nowrap; }
+.stock-left strong { font-size: var(--text-lg); font-weight: var(--amount); }
+.stock-controls { min-width: 252px; gap: var(--space-xs); }
+.stock-moves { margin: 0; }
+.stock-moves li { display: flex; align-items: center; gap: var(--space-md); padding: var(--space-sm) 0; border-bottom: 1px solid var(--line); }
+.alert-count.low { background: var(--warn); }
 .drag-handle { display: grid; place-items: center; flex-shrink: 0; width: var(--tap); height: var(--tap); margin-inline: calc(-1 * var(--space-sm)); padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted); cursor: grab; touch-action: none; }
 .sorting { user-select: none; cursor: grabbing; }
 .sorting .drag-handle { cursor: grabbing; }
@@ -586,6 +593,10 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; overflow
   .desktop-text { display: none; }
   .admin-bar { gap: var(--space-md); }
   .admin-bar .btn, .kds-header .btn { width: var(--tap); padding: 0; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .admin-nav { gap: 0; }
+  .admin-nav a { padding-inline: var(--space-sm); font-size: var(--text-sm); }
 }
 @media (max-width: 767px) {
   .admin { --nav-h: calc(60px + env(safe-area-inset-bottom)); }

@@ -27,12 +27,17 @@ export function useCart(token, items = []) {
   const [saved, setSaved] = useState(() => load(key));
   useEffect(() => localStorage.setItem(key, JSON.stringify(saved)), [saved, key]);
 
+  // How many of a dish are in the cart, also when with other options.
+  const wanted = (id) => saved.reduce((sum, l) => sum + (l.menuItemId === id ? l.qty : 0), 0);
   const lines = saved.map((line) => {
     const item = items.find((i) => i.id === line.menuItemId);
     const problem = problemWith(line, item);
+    const tooMany = !problem && item.left != null && wanted(item.id) > item.left;
     return {
       ...line,
       problem,
+      tooMany: tooMany ? `เหลือแค่ ${item.left} กรุณาลดจำนวน` : '',
+      max: item?.left != null ? Math.max(1, item.left - wanted(item.id) + line.qty) : 99,
       name: item?.name ?? line.name ?? 'เมนูที่เลิกขายแล้ว',
       picked: line.picked ?? (item ? describe(item, line.choices) : []),
       total: problem ? 0 : unitPrice(item, line.choices) * line.qty,
@@ -44,6 +49,9 @@ export function useCart(token, items = []) {
     count: lines.reduce((sum, l) => sum + l.qty, 0),
     total: sumMoney(lines.map((l) => l.total)),
     blocked: lines.some((l) => l.problem),
+    tooMany: lines.some((l) => l.tooMany),
+    // How many more of this dish can be added.
+    room: (item) => (item.left != null ? Math.max(0, item.left - wanted(item.id)) : 99),
     // The names tell later which dish this was, and whether its options changed.
     add: (item, line) => setSaved((c) => [...c, {
       ...line, menuItemId: item.id, name: item.name, picked: describe(item, line.choices), key: crypto.randomUUID?.() ?? String(Math.random()),

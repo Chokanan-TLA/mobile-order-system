@@ -7,7 +7,7 @@ import { inShop } from './db.js';
 import { device, person } from './testAccounts.js';
 import { base, sql } from './testing.js';
 
-const TABLES = ['categories', 'menu_items', 'tables', 'orders', 'order_items', 'service_requests', 'bills', 'settings', 'images'];
+const TABLES = ['categories', 'menu_items', 'tables', 'orders', 'order_items', 'service_requests', 'bills', 'settings', 'images', 'stock', 'stock_moves'];
 // Everything a shop saves has its mark in it, so it is easy to find where it does not belong.
 const ACCOUNT_TABLES = ['shop_members', 'devices', 'sessions', 'password_links', 'audit_logs'];
 const FIRST = { id: 1, mark: 'ครัวหนึ่ง', price: 11 };
@@ -44,6 +44,7 @@ async function thingsOf(shop) {
   const add = (path, body) => done(as(shop, 'POST', path, body));
   const category = await add('/admin/categories', { name: name('หมวด') });
   const item = await add('/admin/items', { name: name('เมนู'), price: shop.price, category_id: category.id, image_data: image(name('รูป')) });
+  await add(`/admin/stock/${item.id}/moves`, { kind: 'count', qty: 50, note: name('นับ') });
   const [table, emptyTable, paidTable] = [
     await add('/admin/tables', { name: name('โต๊ะ') }), await add('/admin/tables', { name: name('โต๊ะ') }), await add('/admin/tables', { name: name('โต๊ะ') })];
   const orderAt = (t) => add('/orders', { tableToken: t.token, note: name('โน้ต'), items: [{ menuItemId: item.id, qty: 1 }] });
@@ -208,6 +209,11 @@ const CASES = {
   'PUT /admin/menu-order': aboutAll('item', 'menu_items'),
   'PATCH /admin/items/:id/available': about('item', { available: false }),
   'DELETE /admin/items/:id': about('item'),
+  'GET /admin/stock': shows(() => '/admin/stock'),
+  'PUT /admin/stock/:id': about('item', { low_at: 3 }),
+  'DELETE /admin/stock/:id': about('item'),
+  'GET /admin/stock/:id/moves': all(about('item'), shows((mine) => `/admin/stock/${mine.item.id}/moves`)),
+  'POST /admin/stock/:id/moves': all(about('item', { kind: 'count', qty: 7 }), about('item', { kind: 'in', qty: 7 }), about('item', { kind: 'out', qty: 7 })),
   'GET /admin/tables': shows(() => '/admin/tables'),
   'POST /admin/tables': adds(() => ({ name: 'โต๊ะใหม่' }), 'tables'),
   'PUT /admin/tables/:id': about('table', { name: 'ชื่อโต๊ะใหม่' }),
@@ -332,7 +338,7 @@ test('a query that forgets its shop reaches only the rows of the shop it runs in
       await assert.rejects(run(`INSERT INTO ${name} SELECT (jsonb_populate_record(x, '{"shop_id": ${other.id}}')).* FROM ${name} x LIMIT 1`), /row-level security/, name);
     }
     await assert.rejects(inShop(shop.id, async (db) => {
-      for (const name of ['order_items', 'orders', 'bills', 'service_requests', 'tables', 'menu_items', 'categories', 'settings', 'images']) await db.query(`DELETE FROM ${name}`);
+      for (const name of ['stock_moves', 'stock', 'order_items', 'orders', 'bills', 'service_requests', 'tables', 'menu_items', 'categories', 'settings', 'images']) await db.query(`DELETE FROM ${name}`);
       assert.deepEqual((await db.query('SELECT 1 FROM orders')).rows, []);
       await db.query('RESET ROLE');
       const left = await Promise.all(TABLES.map(async (name) => (await db.query(`SELECT COUNT(*)::int AS n FROM ${name} WHERE shop_id = ${other.id}`)).rows[0].n));

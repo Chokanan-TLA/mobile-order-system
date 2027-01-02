@@ -10,6 +10,7 @@ import Skeleton from '../../components/Skeleton.jsx';
 import SortableList from '../../components/SortableList.jsx';
 import Switch from '../../components/Switch.jsx';
 import { toast } from '../../components/Toast.jsx';
+import { isLow } from '../../../shared/stock.js';
 import { useAdmin } from '../Admin.jsx';
 import ItemEditor, { newItem } from './ItemEditor.jsx';
 
@@ -114,6 +115,9 @@ export default function MenuPage() {
                   {item.description && <div className="muted small one-line" title={item.description}>{item.description}</div>}
                   {item.options.length > 0 && <div className="muted small one-line">ตัวเลือก: {item.options.map((g) => g.name).join(', ')}</div>}
                 </div>
+                {(item.stock ?? null) !== null && (
+                  <span className={`tag ${item.stock === 0 ? 'void' : isLow(item) ? 'state-busy' : ''}`}>{item.stock === 0 ? 'หมดสต็อก' : `เหลือ ${item.stock.toLocaleString('th-TH')}`}</span>
+                )}
                 <span className="item-price">{baht(item.price)}</span>
                 <div className="item-controls">
                   <Switch checked={item.available} onChange={(on) => setAvailable(item, on)} label={`เปิดขาย ${item.name}`} on="ขายอยู่" off="หมด" />

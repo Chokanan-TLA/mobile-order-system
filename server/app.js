@@ -12,6 +12,7 @@ import { deleteUnusedImages, imageById, saveImage } from './images.js';
 import { billWithPayment, loadSettings, saveSettings, settingPicture } from './settings.js';
 import * as platform from './platform.js';
 import { allow, allowPlatform } from './staff.js';
+import { changeStock, countLow, returnStock, setLowAt, stockHistory, stockList, stopCounting, takeStock } from './stock.js';
 import { isWhole, itemErrors } from '../shared/menuItem.js';
 import { parseMoney, sumMoney } from '../shared/money.js';
 
@@ -79,15 +80,26 @@ api.get('/health', async (_req, res) => {
 async function menuOf(db) {
   const { rows: categories } = await db.query('SELECT id, name, sort_order FROM categories WHERE shop_id = $1 ORDER BY sort_order, id', [db.shopId]);
   const { rows: items } = await db.query(`
-    SELECT i.id, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order
-    FROM menu_items i LEFT JOIN categories c ON c.id = i.category_id
+    SELECT i.id, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order, s.qty AS stock, s.low_at
+    FROM menu_items i LEFT JOIN categories c ON c.id = i.category_id LEFT JOIN stock s ON s.menu_item_id = i.id AND s.shop_id = i.shop_id
     WHERE i.shop_id = $1
     ORDER BY c.sort_order NULLS LAST, c.id, i.sort_order, i.id`, [db.shopId]);
   const { shop_name: name, logo_url } = await loadSettings(db);
   return { shop: { name, logo_url }, categories, items };
 }
 
-api.get('/tables/:token/menu', live, forTable(menuOf));
+// Customers see that a dish is sold out, whether staff said so or the stock did,
+// and how many are left once there are only a few.
+const FEW = 10;
+api.get('/tables/:token/menu', live, forTable(async (db) => {
+  const menu = await menuOf(db);
+  return {
+    ...menu,
+    items: menu.items.map(({ stock, low_at, ...item }) => ({
+      ...item, available: item.available && stock !== 0, left: stock !== null && stock <= FEW ? stock : null,
+    })),
+  };
+}));
 
 // Sends a picture that is kept in the settings. Its address changes with the
 // picture (?v=), so browsers may keep it for good.
@@ -177,6 +189,7 @@ api.post('/orders', async (req, res) => {
         [shopId, orderId, l.menu_item_id, l.name, l.unit_price, l.qty, JSON.stringify(l.options), l.note, l.line_total],
       );
     }
+    await takeStock(db, orderId, lines);
     return orderById(db, orderId);
   });
   res.status(201).json(order);
@@ -255,9 +268,12 @@ api.patch('/orders/:id/status', forStaff('kitchen', async (db, req) => {
   // for, and cannot make an order look new again to get around that.
   const onlyNew = ['cancelled', 'new'].includes(status) && !can(req, 'void');
   const { rows } = await db.query(
-    `UPDATE orders SET status = $3, updated_at = now() WHERE shop_id = $1 AND id = $2 AND status <> 'cancelled'
-     ${onlyNew ? `AND status = 'new' AND bill_id IS NULL` : ''} RETURNING id`,
+    `UPDATE orders o SET status = $3, updated_at = now()
+     FROM (SELECT id, status FROM orders WHERE shop_id = $1 AND id = $2 FOR UPDATE) before
+     WHERE o.shop_id = $1 AND o.id = before.id AND before.status <> 'cancelled'
+     ${onlyNew ? `AND before.status = 'new' AND o.bill_id IS NULL` : ''} RETURNING o.id, before.status AS before`,
     [db.shopId, id(req), status]);
+  if (status === 'cancelled' && rows[0]?.before === 'new') await returnStock(db, [rows[0].id], req.staff.name);
   const order = await orderById(db, id(req));
   if (!rows.length && order.status !== 'cancelled') throw httpError(403, 'ออเดอร์นี้เริ่มทำหรือจ่ายเงินแล้ว ให้เจ้าของร้านหรือผู้จัดการเป็นคนยกเลิก');
   if (!rows.length) throw httpError(409, `ออเดอร์ #${order.order_no} ถูกยกเลิกไปแล้ว`);
@@ -269,8 +285,9 @@ const admin = express.Router();
 
 // The state of the tables and what still needs somebody's attention. Every page
 // of the back office asks for this every few seconds.
-admin.get('/live', live, forStaff('bills', async (db) => ({
+admin.get('/live', live, forStaff('bills', async (db, req) => ({
   tables: await tablesOverview(db), requests: await openCalls(db), orders: await newOrders(db),
+  low_stock: can(req, 'stock') ? await countLow(db) : 0,
 })));
 
 admin.get('/menu', forStaff('available', menuOf));
@@ -408,6 +425,13 @@ admin.delete('/items/:id', forStaff('menu', async (db, req) => {
   return { ok: true };
 }));
 
+// ---------- staff: stock ----------
+admin.get('/stock', forStaff('stock', stockList));
+admin.put('/stock/:id', forStaff('stock', (db, req) => setLowAt(db, id(req), req.body)));
+admin.delete('/stock/:id', forStaff('stock', (db, req) => stopCounting(db, id(req))));
+admin.get('/stock/:id/moves', forStaff('stock', (db, req) => stockHistory(db, id(req))));
+admin.post('/stock/:id/moves', forStaff('stock', (db, req) => changeStock(db, id(req), req.body, req.staff.name)));
+
 admin.get('/tables', forStaff('bills', tablesOverview));
 
 function tableName(body) {
@@ -426,7 +450,7 @@ admin.put('/tables/:id', forStaff('menu', async (db, req) => {
   if (!rows[0]) throw httpError(404, 'ไม่พบโต๊ะ');
   return rows[0];
 }));
-admin.post('/tables/:id/clear', forStaff('bills', (db, req) => clearTable(db, id(req), { seenTotal: req.body?.total, mayCancel: can(req, 'void') })));
+admin.post('/tables/:id/clear', forStaff('bills', (db, req) => clearTable(db, id(req), { seenTotal: req.body?.total, mayCancel: can(req, 'void'), by: req.staff.name })));
 
 // Staff saw the call at the table. Only used by back office pages that were
 // opened before alerts moved to /admin/live.
@@ -465,7 +489,7 @@ admin.get('/bills', forStaff('bills', async (db, req) => {
 admin.get('/bills/:id', forStaff('bills', async (db, req) => withShopName(db, await billById(db, id(req)))));
 admin.post('/bills/:id/void', forStaff('void', async (db, req) => {
   const { reason, cancel_orders: cancelOrders } = req.body ?? {};
-  return withShopName(db, await voidBill(db, id(req), { reason, cancelOrders: !!cancelOrders }));
+  return withShopName(db, await voidBill(db, id(req), { reason, cancelOrders: !!cancelOrders, by: req.staff.name }));
 }));
 
 // ---------- staff: sales reports ----------
