@@ -3,7 +3,7 @@ import { api, callStaff, emptyRestaurant, expect, newTable, offStandard, openAdm
 const SIZES = [[360, 740], [375, 812], [768, 1024], [1024, 768], [1440, 900]];
 // The staff pages, and something on each that is there once it is loaded.
 const PAGES = [
-  ['/admin/menu', '.item-row'], ['/admin/categories', '.cat-row'], ['/admin/tables', '.table-card'], ['/admin/tables/qr', '.qr-card img'],
+  ['/admin/menu', '.item-row'], ['/admin/categories', '.cat-row'], ['/admin/stock', '.stock-left strong'], ['/admin/tables', '.table-card'], ['/admin/tables/qr', '.qr-card img'],
   ['/admin/sales', '.bars'], ['/admin/sales/bills', '.bill-row'], ['/admin/staff', '.staff-row'], ['/admin/settings', '.settings-preview'], ['/kitchen', '.kds-call'],
 ];
 
@@ -19,6 +19,11 @@ test.beforeAll(async ({ request }) => {
     const o = await order(request, table, 'ข้าวกะเพรา', 2, { note: 'ไม่ใส่ผักชี ขอน้ำปลาพริกแยกถ้วยมาด้วยนะครับ' });
     await setStatus(request, o, status);
   }
+  const [dish] = (await api(request, 'GET', '/admin/menu')).items;
+  const uses = ['หมู', 'กุ้ง'].map((choice) => ({ menu_item_id: dish.id, option_group: 'เลือกเนื้อสัตว์', option_choice: choice, qty: 0.125 }));
+  // A worker may come here more than once, and no two things have the same name.
+  const beer = { name: `เบียร์ขวดใหญ่ตราช้างสามเชือก (ฝากขายจากร้านข้างๆ) ${Date.now()}`, unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, qty: 1_234_567, low_at: 2_000_000, uses };
+  await api(request, 'POST', '/admin/stock', beer);
   await callStaff(request, table, 'bill');
   await callStaff(request, table, 'waiter');
 });
@@ -58,6 +63,20 @@ for (const [width, height] of SIZES) {
       await page.getByRole('button', { name: '+1,000' }).click();
       await check(page, 'cash');
 
+      await page.goto('/admin/stock');
+      await page.getByRole('button', { name: 'แก้ไข' }).first().click();
+      await check(page, 'something in stock');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'ปรับสต็อก' }).first().click();
+      await check(page, 'changing the stock');
+      await page.getByRole('button', { name: 'ตัดออก' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'บันทึก' }).click();
+      await check(page, 'taking out of the stock, with what is missing');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'ประวัติ' }).first().click();
+      await expect(page.locator('.stock-moves li').first()).toBeVisible();
+      await check(page, 'history of the stock');
+
       await page.goto('/admin/sales/bills');
       await page.locator('.bill-row').first().click();
       await check(page, 'bill from the history');
@@ -90,8 +109,8 @@ test.describe('phone', () => {
   test('the tabs with icons stay at the bottom, with the number of tables that call', async ({ page }) => {
     await openAdmin(page);
     const nav = page.locator('.admin-nav');
-    await expect(nav.getByRole('link')).toHaveCount(6);
-    await expect(nav.locator('svg:visible')).toHaveCount(6);
+    await expect(nav.getByRole('link')).toHaveCount(7);
+    await expect(nav.locator('svg:visible')).toHaveCount(7);
     await expect(nav.getByRole('link', { name: 'โต๊ะ' })).toContainText('1'); // one table, two calls
     await page.mouse.wheel(0, 600);
     const box = await nav.boundingBox();

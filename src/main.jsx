@@ -10,6 +10,7 @@ import { Apply, ApplyStatus } from './pages/Apply.jsx';
 import Platform from './pages/Platform.jsx';
 import MenuPage from './pages/admin/MenuPage.jsx';
 import CategoriesPage from './pages/admin/CategoriesPage.jsx';
+import StockPage from './pages/admin/StockPage.jsx';
 import TablesPage from './pages/admin/TablesPage.jsx';
 import QrPage from './pages/admin/QrPage.jsx';
 import SalesPage from './pages/admin/SalesPage.jsx';
@@ -36,6 +37,7 @@ const router = createBrowserRouter([
     children: [
       { path: 'menu', element: <MenuPage /> },
       { path: 'categories', element: <CategoriesPage /> },
+      { path: 'stock', element: <StockPage /> },
       { path: 'tables', element: <TablesPage /> },
       { path: 'tables/qr', element: <QrPage /> },
       { path: 'sales', element: <SalesPage /> },

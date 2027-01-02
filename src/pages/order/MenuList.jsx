@@ -75,7 +75,10 @@ export default function MenuList({ menu, onPick }) {
                   <span className="menu-info">
                     <span className="menu-name">{item.name}</span>
                     {item.description && <span className="muted small clamp">{item.description}</span>}
-                    <span className="menu-price">{item.available ? baht(item.price) : 'หมดชั่วคราว'}</span>
+                    <span className="menu-price">
+                      {item.available ? baht(item.price) : 'หมดชั่วคราว'}
+                      {item.available && item.left > 0 && <span className="menu-left">เหลือ {item.left}</span>}
+                    </span>
                   </span>
                   {item.available && <span className="add-btn"><Icon name="plus" /></span>}
                 </button>

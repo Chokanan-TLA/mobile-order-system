@@ -1,6 +1,7 @@
 // The history of paid bills: finding one again, and cancelling one.
 import { money, TZ } from './billing.js';
 import { httpError } from './pricing.js';
+import { returnStock } from './stock.js';
 
 const PAGE = 30;
 const IN_KITCHEN = `('new','preparing','ready')`;
@@ -47,7 +48,7 @@ export async function searchBills(db, { search = '', from = '', to = '', offset 
 // Cancels a paid bill, for example one that was charged by mistake. It stays in
 // the history with the reason and no longer counts as a sale. Food that is
 // still being made is only cancelled when the staff ask for that too.
-export async function voidBill(db, billId, { reason, cancelOrders }) {
+export async function voidBill(db, billId, { reason, cancelOrders, by }) {
   const why = String(reason ?? '').trim().slice(0, 200);
   if (!why) throw httpError(400, 'กรุณาใส่เหตุผลที่ยกเลิกบิล');
   const { rows } = await db.query(
@@ -56,8 +57,10 @@ export async function voidBill(db, billId, { reason, cancelOrders }) {
   const bill = await billById(db, billId);
   if (!rows.length) throw httpError(409, 'บิลนี้ถูกยกเลิกไปแล้ว');
   if (!cancelOrders) return bill;
+  const { rows: orders } = await db.query(
+    `SELECT id, status FROM orders WHERE shop_id = $1 AND bill_id = $2 AND status IN ${IN_KITCHEN} ORDER BY id FOR UPDATE`, [db.shopId, billId]);
   await db.query(
-    `UPDATE orders SET status = 'cancelled', updated_at = now() WHERE shop_id = $1 AND bill_id = $2 AND status IN ${IN_KITCHEN}`,
-    [db.shopId, billId]);
+    `UPDATE orders SET status = 'cancelled', updated_at = now() WHERE shop_id = $1 AND id = ANY($2::int[])`, [db.shopId, orders.map((o) => o.id)]);
+  await returnStock(db, orders.filter((o) => o.status === 'new').map((o) => o.id), by);
   return { ...bill, kitchen_count: 0 };
 }

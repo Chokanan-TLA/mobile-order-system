@@ -23,7 +23,7 @@ export function priceLine(item, line) {
       const c = g.choices?.[ci];
       if (!c) throw httpError(400, `ตัวเลือกไม่ถูกต้อง: ${g.name}`);
       unit += Number(c.price) || 0;
-      options.push({ group: g.name, choice: c.name, price: Number(c.price) || 0 });
+      options.push({ group: g.name, choice: c.name, choice_id: c.id, price: Number(c.price) || 0 });
     }
   });
 

@@ -10,8 +10,8 @@ export default function CartWindow({ cart, sending, onClose, onOrder }) {
       title="ตะกร้าของฉัน"
       onClose={onClose}
       footer={(
-        <Button kind="primary" className="block" disabled={!cart.lines.length || cart.blocked} loading={sending} onClick={onOrder}>
-          {cart.blocked ? 'ลบรายการที่สั่งไม่ได้ออกก่อน' : 'ยืนยันสั่งอาหาร'}
+        <Button kind="primary" className="block" disabled={!cart.lines.length || cart.blocked || cart.tooMany} loading={sending} onClick={onOrder}>
+          {cart.blocked ? 'ลบรายการที่สั่งไม่ได้ออกก่อน' : cart.tooMany ? 'ลดจำนวนรายการที่เหลือไม่พอก่อน' : 'ยืนยันสั่งอาหาร'}
         </Button>
       )}
     >
@@ -21,11 +21,12 @@ export default function CartWindow({ cart, sending, onClose, onOrder }) {
           <div className="grow">
             <div className="cart-name">{l.name}</div>
             <div className="muted small">{l.picked.join(', ')}{l.note && ` · หมายเหตุ: ${l.note}`}</div>
+            {l.tooMany && <div className="cart-problem">{l.tooMany}</div>}
             {l.problem ? <div className="cart-problem">{l.problem}</div> : <div className="small">{baht(l.total)}</div>}
           </div>
           {l.problem
             ? <Button kind="ghost" icon="trash" aria-label={`ลบ ${l.name} ออกจากตะกร้า`} onClick={() => cart.setQty(l.key, 0)}>ลบ</Button>
-            : <Stepper value={l.qty} onChange={(qty) => cart.setQty(l.key, qty)} />}
+            : <Stepper value={l.qty} max={l.max} onChange={(qty) => cart.setQty(l.key, qty)} />}
         </div>
       ))}
       <div className="row between total"><span>รวม</span><strong>{baht(cart.total)}</strong></div>

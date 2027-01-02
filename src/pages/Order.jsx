@@ -150,7 +150,7 @@ export default function Order() {
           <p className="muted">พนักงานจะติดต่อคุณในอีกสักครู่{bill?.payment ? ' หรือสแกน QR พร้อมเพย์ในบิลเพื่อชำระได้เลย' : ''}</p>
         </Modal>
       )}
-      {picking && <ItemPicker item={picking} onClose={() => setPicking(null)} onAdd={addToCart} />}
+      {picking && <ItemPicker item={picking} max={cart.room(picking)} onClose={() => setPicking(null)} onAdd={addToCart} />}
     </div>
   );
 }

@@ -96,7 +96,7 @@ test('a new manager chooses a password with the link from the owner', async ({ p
   await expect(hers.getByText('รหัสผ่านต้องไม่ใช่ตัวเลขล้วน')).toBeVisible();
   await hers.getByLabel(/^รหัสผ่านใหม่/).fill(PASSWORD);
   await hers.getByRole('button', { name: 'บันทึกและเข้าสู่ระบบ' }).click();
-  await expect(tabs(hers)).toHaveText(['เมนู', 'หมวดหมู่', 'โต๊ะ', 'ยอดขาย', 'พนักงาน']);
+  await expect(tabs(hers)).toHaveText(['เมนู', 'หมวดหมู่', 'สต็อก', 'โต๊ะ', 'ยอดขาย', 'พนักงาน']);
 
   await hers.goto('/admin/staff');
   await expect(hers.locator('.staff-row', { hasText: 'เจ้าของร้าน' }).first().getByRole('button')).toHaveCount(0);

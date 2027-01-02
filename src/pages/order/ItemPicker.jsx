@@ -6,11 +6,12 @@ import Modal from '../../components/Modal.jsx';
 import Stepper from '../../components/Stepper.jsx';
 import { unitPrice } from './useCart.js';
 
-// One dish: its options, a note for the kitchen and how many.
-export default function ItemPicker({ item, onClose, onAdd }) {
+// One dish: its options, a note for the kitchen and how many. `max`: how many more
+// of it can be ordered.
+export default function ItemPicker({ item, max, onClose, onAdd }) {
   const groups = item.options;
   const [choices, setChoices] = useState(() =>
-    Object.fromEntries(groups.map((g, gi) => [gi, g.required && g.max === 1 ? [0] : []])),
+    Object.fromEntries(groups.map((g, gi) => [gi, g.required && g.max === 1 ? [g.choices.findIndex((c) => !c.out)].filter((ci) => ci >= 0) : []])),
   );
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState('');
@@ -32,16 +33,16 @@ export default function ItemPicker({ item, onClose, onAdd }) {
       onClose={onClose}
       footer={(
         <>
-          <Stepper value={qty} min={1} onChange={setQty} />
-          <Button kind="primary" className="grow" disabled={!!missing} onClick={() => onAdd(item, { qty, choices, note: note.trim() })}>
-            {missing ? `เลือก${missing.name}` : `เพิ่มลงตะกร้า ${baht(unitPrice(item, choices) * qty)}`}
+          <Stepper value={qty} min={1} max={Math.max(1, max)} onChange={setQty} />
+          <Button kind="primary" className="grow" disabled={!!missing || qty > max} onClick={() => onAdd(item, { qty, choices, note: note.trim() })}>
+            {qty > max ? (max ? `เพิ่มได้อีก ${max}` : 'อยู่ในตะกร้าครบแล้ว') : missing ? `เลือก${missing.name}` : `เพิ่มลงตะกร้า ${baht(unitPrice(item, choices) * qty)}`}
           </Button>
         </>
       )}
     >
       <MenuImage className="picker-img" src={item.image_url} placeholder={false} />
       <div>
-        <div className="menu-price">{baht(item.price)}</div>
+        <div className="menu-price">{baht(item.price)}{item.left > 0 && <span className="menu-left">เหลือ {item.left}</span>}</div>
         {item.description && <p className="muted">{item.description}</p>}
       </div>
       {groups.map((g, gi) => (
@@ -54,10 +55,11 @@ export default function ItemPicker({ item, onClose, onAdd }) {
           {g.choices.map((c, ci) => {
             const on = choices[gi].includes(ci);
             return (
-              <label key={ci} className="opt">
+              <label key={ci} className={`opt ${c.out ? 'opt-out' : ''}`}>
                 {/* A chosen radio button only reacts to onClick. */}
-                <input type={g.max === 1 ? 'radio' : 'checkbox'} name={`g${gi}`} checked={on} onChange={() => toggle(gi, ci)} onClick={() => g.max === 1 && !g.required && on && toggle(gi, ci)} />
+                <input type={g.max === 1 ? 'radio' : 'checkbox'} name={`g${gi}`} checked={on} disabled={c.out} onChange={() => toggle(gi, ci)} onClick={() => g.max === 1 && !g.required && on && toggle(gi, ci)} />
                 <span className="grow">{c.name}</span>
+                {c.out && <span className="muted small">หมด</span>}
                 {c.price > 0 && <span className="muted">+{baht(c.price)}</span>}
               </label>
             );

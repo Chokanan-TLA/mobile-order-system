@@ -3,6 +3,7 @@ import * as accounts from './accounts.js';
 import * as applications from './applications.js';
 import { inShop, query } from './db.js';
 import { newToken } from './token.js';
+import { withChoiceIds } from './choices.js';
 import { priceLine, httpError, ORDER_STATUSES } from './pricing.js';
 import {
   checkout, clearTable, currentBill, kitchenOrders, newOrders, openCalls, orderById, salesReport, tableById, tableCalls, tablesOverview,
@@ -13,6 +14,9 @@ import { deleteUnusedImages, imageById, saveImage } from './images.js';
 import { billWithPayment, loadSettings, saveSettings, settingPicture } from './settings.js';
 import * as platform from './platform.js';
 import { allow, allowPlatform } from './staff.js';
+import {
+  addStockItem, changeStock, countLow, editStockItem, noteDeletedDish, restoreStockItem, retireStockItem, returnStock, stockHistory, stockList, takeStock, withStock,
+} from './stock.js';
 import { isWhole, itemErrors } from '../shared/menuItem.js';
 import { parseMoney, sumMoney } from '../shared/money.js';
 
@@ -88,7 +92,14 @@ async function menuOf(db) {
   return { shop: { name, logo_url }, categories, items };
 }
 
-api.get('/tables/:token/menu', live, forTable(menuOf));
+// Customers see what is sold out, whether staff said so or the stock did, and how
+// many of a dish are left once there are only a few.
+const FEW = 10;
+api.get('/tables/:token/menu', live, forTable(async (db) => {
+  const menu = await menuOf(db);
+  const items = await withStock(db, menu.items);
+  return { ...menu, items: items.map((i) => ({ ...i, available: i.available && i.left !== 0, left: i.left <= FEW ? i.left : null })) };
+}));
 
 // Sends a picture that is kept in the settings. Its address changes with the
 // picture (?v=), so browsers may keep it for good.
@@ -178,6 +189,7 @@ api.post('/orders', async (req, res) => {
         [shopId, orderId, l.menu_item_id, l.name, l.unit_price, l.qty, JSON.stringify(l.options), l.note, l.line_total],
       );
     }
+    await takeStock(db, orderId, lines);
     return orderById(db, orderId);
   });
   res.status(201).json(order);
@@ -256,9 +268,12 @@ api.patch('/orders/:id/status', forStaff('kitchen', async (db, req) => {
   // for, and cannot make an order look new again to get around that.
   const onlyNew = ['cancelled', 'new'].includes(status) && !can(req, 'void');
   const { rows } = await db.query(
-    `UPDATE orders SET status = $3, updated_at = now() WHERE shop_id = $1 AND id = $2 AND status <> 'cancelled'
-     ${onlyNew ? `AND status = 'new' AND bill_id IS NULL` : ''} RETURNING id`,
+    `UPDATE orders o SET status = $3, updated_at = now()
+     FROM (SELECT id, status FROM orders WHERE shop_id = $1 AND id = $2 FOR UPDATE) before
+     WHERE o.shop_id = $1 AND o.id = before.id AND before.status <> 'cancelled'
+     ${onlyNew ? `AND before.status = 'new' AND o.bill_id IS NULL` : ''} RETURNING o.id, before.status AS before`,
     [db.shopId, id(req), status]);
+  if (status === 'cancelled' && rows[0]?.before === 'new') await returnStock(db, [rows[0].id], req.staff.name);
   const order = await orderById(db, id(req));
   if (!rows.length && order.status !== 'cancelled') throw httpError(403, 'ออเดอร์นี้เริ่มทำหรือจ่ายเงินแล้ว ให้เจ้าของร้านหรือผู้จัดการเป็นคนยกเลิก');
   if (!rows.length) throw httpError(409, `ออเดอร์ #${order.order_no} ถูกยกเลิกไปแล้ว`);
@@ -270,11 +285,16 @@ const admin = express.Router();
 
 // The state of the tables and what still needs somebody's attention. Every page
 // of the back office asks for this every few seconds.
-admin.get('/live', live, forStaff('bills', async (db) => ({
+admin.get('/live', live, forStaff('bills', async (db, req) => ({
   tables: await tablesOverview(db), requests: await openCalls(db), orders: await newOrders(db),
+  low_stock: can(req, 'stock') ? await countLow(db) : 0,
 })));
 
-admin.get('/menu', forStaff('available', menuOf));
+// left: for how many there is enough in stock, null when nothing limits the dish.
+admin.get('/menu', forStaff('available', async (db) => {
+  const menu = await menuOf(db);
+  return { ...menu, items: await withStock(db, menu.items) };
+}));
 
 admin.get('/categories', forStaff('available', async (db) =>
   (await db.query('SELECT * FROM categories WHERE shop_id = $1 ORDER BY sort_order, id', [db.shopId])).rows));
@@ -332,7 +352,7 @@ function cleanItem(body = {}) {
       name: trimmed(g?.name),
       required: !!g?.required,
       max: g?.max ?? 1,
-      choices: (Array.isArray(g?.choices) ? g.choices : []).map((c) => ({ name: trimmed(c?.name), price: c?.price })),
+      choices: (Array.isArray(g?.choices) ? g.choices : []).map((c) => ({ id: c?.id, name: trimmed(c?.name), price: c?.price })),
     })),
   };
   const [problem] = Object.values(itemErrors(item));
@@ -344,11 +364,11 @@ function cleanItem(body = {}) {
     price: parseMoney(body.price),
     image_url: trimmed(body.image_url),
     available: body.available !== false,
-    options: JSON.stringify(item.options.map((g) => ({
+    options: item.options.map((g) => ({
       ...g,
       max: Number(g.max),
       choices: g.choices.map((c) => ({ ...c, price: parseMoney(c.price) || 0 })),
-    }))),
+    })),
     sort_order: sortOrder(body),
   };
 }
@@ -356,12 +376,14 @@ function cleanItem(body = {}) {
 // Runs `sql` with the shop as $1 and the item's fields as $2 to $9. A newly
 // uploaded picture (body.image_data, a data: URL) is saved with it and replaces
 // image_url.
-async function saveItem(db, body, sql, ...more) {
+async function saveItem(db, body, sql, itemId = null) {
   const i = cleanItem(body);
+  const { rows: [before] } = await db.query('SELECT options FROM menu_items WHERE shop_id = $1 AND id = $2 FOR UPDATE', [db.shopId, itemId]);
+  const options = JSON.stringify(withChoiceIds(i.options, before?.options));
   if (i.category_id !== null) await categoryById(db, i.category_id);
   if (body.image_data) i.image_url = await saveImage(db, body.image_data);
   const { rows } = await db.query(sql, [
-    db.shopId, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order, ...more,
+    db.shopId, i.category_id, i.name, i.description, i.price, i.image_url, i.available, options, i.sort_order, ...(itemId === null ? [] : [itemId]),
   ]);
   if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
   await deleteUnusedImages(db);
@@ -403,11 +425,25 @@ admin.patch('/items/:id/available', forStaff('available', async (db, req) => {
   return rows[0];
 }));
 admin.delete('/items/:id', forStaff('menu', async (db, req) => {
-  const { rows } = await db.query('DELETE FROM menu_items WHERE shop_id = $1 AND id = $2 RETURNING id', [db.shopId, id(req)]);
+  const { rows } = await noteDeletedDish(db, id(req), req.staff.name, () =>
+    db.query('DELETE FROM menu_items WHERE shop_id = $1 AND id = $2 RETURNING id', [db.shopId, id(req)]));
   if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
   await deleteUnusedImages(db);
   return { ok: true };
 }));
+
+// ---------- staff: stock ----------
+admin.get('/stock', forStaff('stock', (db, req) => stockList(db, { retired: !!req.query.retired })));
+admin.post('/stock', forStaff('stock', async (db, req, res) => {
+  const item = await addStockItem(db, req.body, req.staff.name);
+  res.status(201);
+  return item;
+}));
+admin.put('/stock/:id', forStaff('stock', (db, req) => editStockItem(db, id(req), req.body, req.staff.name)));
+admin.delete('/stock/:id', forStaff('stock', (db, req) => retireStockItem(db, id(req), req.staff.name)));
+admin.post('/stock/:id/restore', forStaff('stock', (db, req) => restoreStockItem(db, id(req), req.staff.name)));
+admin.get('/stock/:id/moves', forStaff('stock', (db, req) => stockHistory(db, id(req))));
+admin.post('/stock/:id/moves', forStaff('stock', (db, req) => changeStock(db, id(req), req.body, req.staff.name)));
 
 admin.get('/tables', forStaff('bills', tablesOverview));
 
@@ -427,7 +463,7 @@ admin.put('/tables/:id', forStaff('menu', async (db, req) => {
   if (!rows[0]) throw httpError(404, 'ไม่พบโต๊ะ');
   return rows[0];
 }));
-admin.post('/tables/:id/clear', forStaff('bills', (db, req) => clearTable(db, id(req), { seenTotal: req.body?.total, mayCancel: can(req, 'void') })));
+admin.post('/tables/:id/clear', forStaff('bills', (db, req) => clearTable(db, id(req), { seenTotal: req.body?.total, mayCancel: can(req, 'void'), by: req.staff.name })));
 
 // Staff saw the call at the table. Only used by back office pages that were
 // opened before alerts moved to /admin/live.
@@ -466,7 +502,7 @@ admin.get('/bills', forStaff('bills', async (db, req) => {
 admin.get('/bills/:id', forStaff('bills', async (db, req) => withShopName(db, await billById(db, id(req)))));
 admin.post('/bills/:id/void', forStaff('void', async (db, req) => {
   const { reason, cancel_orders: cancelOrders } = req.body ?? {};
-  return withShopName(db, await voidBill(db, id(req), { reason, cancelOrders: !!cancelOrders }));
+  return withShopName(db, await voidBill(db, id(req), { reason, cancelOrders: !!cancelOrders, by: req.staff.name }));
 }));
 
 // ---------- staff: sales reports ----------
@@ -539,7 +575,7 @@ app.use('/api', api);
 app.use((err, _req, res, _next) => {
   const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: status >= 500 ? 'เกิดข้อผิดพลาดในระบบ' : err.message });
+  res.status(status).json(status >= 500 ? { error: 'เกิดข้อผิดพลาดในระบบ' } : { error: err.message, ...err.data });
 });
 
 // For the test that tries every address across shops (shops.test.js).
