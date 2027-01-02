@@ -38,7 +38,7 @@ export async function claim(req) {
 
 // ---------- the shops ----------
 export async function overview(req) {
-  const [{ rows: shops }, { rows: owners }, { rows: log }] = await Promise.all([
+  const [{ rows: shops }, { rows: owners }, { rows: log }, { rows: [{ waiting }] }] = await Promise.all([
     query(`SELECT shops.id, shops.slug, shops.status, shops.created_at, shops.last_order_no AS orders, shops.last_bill_no AS bills,
              COALESCE(name.value->>'name', '') AS name, COALESCE(me.role IN ('owner', 'manager'), FALSE) AS mine
            FROM shops LEFT JOIN settings name ON name.shop_id = shops.id AND name.key = 'shop'
@@ -49,10 +49,12 @@ export async function overview(req) {
     query(`SELECT l.id, l.action, l.detail, l.created_at, u.name AS by, shops.slug FROM audit_logs l
              LEFT JOIN users u ON u.id = l.user_id LEFT JOIN shops ON shops.id = l.shop_id
            WHERE l.action LIKE 'platform.%' ORDER BY l.id DESC LIMIT 50`),
+    query(`SELECT COUNT(*)::int AS waiting FROM shop_applications WHERE status = 'pending'`),
   ]);
   return {
     shops: shops.map((s) => ({ ...s, owners: owners.filter((o) => o.shop_id === s.id).map(({ shop_id, ...o }) => o) })),
     log,
+    waiting, // applications without an answer (applications.js)
   };
 }
 
@@ -71,7 +73,7 @@ function slugOf(body) {
   return slug;
 }
 const TAKEN = '23505'; // what Postgres says when a name is in use
-const orTaken = (err) => { throw err.code === TAKEN && /slug/.test(err.constraint ?? err.message) ? httpError(409, 'ชื่อในที่อยู่เว็บนี้มีร้านอื่นใช้แล้ว') : err; };
+export const orTaken = (err) => { throw err.code === TAKEN && /slug/.test(err.constraint ?? err.message) ? httpError(409, 'ชื่อในที่อยู่เว็บนี้มีร้านอื่นใช้แล้ว') : err; };
 
 // The owner of the new shop. Somebody who has a shop already keeps the password
 // and gets this one as well; anybody else gets a link to choose one.
@@ -81,28 +83,31 @@ async function addOwner(db, shopId, { name, email }) {
      WHERE lower(email) = $1 AND EXISTS (SELECT 1 FROM shop_members WHERE user_id = users.id) FOR UPDATE`, [email]);
   if (!user) {
     const id = await addPerson(db, { shopId, name, email, role: 'owner' });
-    return { id, name, link: await newLink(db, shopId, id, INVITE_HOURS) };
+    return { id, name, isNew: true, link: await newLink(db, shopId, id, INVITE_HOURS) };
   }
   await db.query(`INSERT INTO shop_members (shop_id, user_id, role) VALUES ($1, $2, 'owner')`, [shopId, user.id]);
   await db.query('DELETE FROM password_links WHERE user_id = $1', [user.id]); // the other shop may still have one
-  return { id: user.id, name: user.name, link: user.has_password ? null : await newLink(db, shopId, user.id, INVITE_HOURS) };
+  return { id: user.id, name: user.name, isNew: false, link: user.has_password ? null : await newLink(db, shopId, user.id, INVITE_HOURS) };
 }
 
-export async function openShop(req) {
+// Opens the shop that the form describes, inside the transaction of `db`.
+export async function openShopWith(db, req) {
   const shopName = text(req.body?.shop_name, 80);
   if (!shopName) throw httpError(400, 'กรุณาใส่ชื่อร้าน');
   const slug = slugOf(req.body);
   const name = nameOf(req.body);
   const email = emailOf(req.body);
-  return transaction(async (db) => {
-    const { rows: [shop] } = await db.query('INSERT INTO shops (slug, shared_pin_closed_at) VALUES ($1, now()) RETURNING id', [slug]);
-    await db.query(`INSERT INTO settings (shop_id, key, value) VALUES ($1, 'shop', $2)`, [shop.id, JSON.stringify({ name: shopName })]);
-    if (req.body?.sample_menu === true) await addSampleMenu(db, shop.id);
-    const owner = await addOwner(db, shop.id, { name, email });
-    await note(db, shop.id, req.staff.userId, 'platform.shop_opened', { slug, name: shopName, owner_id: owner.id });
-    return { id: shop.id, slug, name: owner.name, link: owner.link };
-  }).catch(orTaken);
+  const { rows: [shop] } = await db.query('INSERT INTO shops (slug, shared_pin_closed_at) VALUES ($1, now()) RETURNING id', [slug]);
+  await db.query(`INSERT INTO settings (shop_id, key, value) VALUES ($1, 'shop', $2)`, [shop.id, JSON.stringify({ name: shopName })]);
+  if (req.body?.sample_menu === true) await addSampleMenu(db, shop.id);
+  const owner = await addOwner(db, shop.id, { name, email });
+  await note(db, shop.id, req.staff.userId, 'platform.shop_opened', { slug, name: shopName, owner_id: owner.id });
+  return { id: shop.id, slug, name: owner.name, link: owner.link, owner };
 }
+export const openShop = (req) => transaction(async (db) => {
+  const { owner, ...opened } = await openShopWith(db, req);
+  return opened;
+}).catch(orTaken);
 
 export async function renameShop(req) {
   const slug = slugOf(req.body);

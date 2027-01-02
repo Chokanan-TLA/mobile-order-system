@@ -32,7 +32,7 @@ export default function ShopStrip({ me, info, app }) {
               </select>
             )
             : <span className="grow one-line">{name}</span>}
-          {me.platform && <Link className="btn ghost small" to="/platform">แอดมินกลาง</Link>}
+          {me.platform && <Link className="btn ghost small" to={info.applications ? '/platform/applications' : '/platform'}>แอดมินกลาง{info.applications > 0 && <span className="alert-count" title="ใบสมัครที่รอตรวจ">{info.applications}</span>}</Link>}
         </Strip>
       )}
     </>
