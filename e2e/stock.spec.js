@@ -4,10 +4,16 @@ const row = (page, name) => page.locator('.item-row', { hasText: name });
 const dialog = (page) => page.getByRole('dialog');
 const save = (page) => dialog(page).getByRole('button', { name: 'บันทึก' }).click();
 
+async function emptyStock(request) {
+  for (const { id } of await api(request, 'GET', '/admin/stock')) await api(request, 'DELETE', `/admin/stock/${id}`);
+}
 test.beforeEach(async ({ request }) => {
   await emptyRestaurant(request);
-  for (const { id } of await api(request, 'GET', '/admin/stock')) await api(request, 'DELETE', `/admin/stock/${id}`);
+  await emptyStock(request);
 });
+// The other files order these dishes too.
+test.afterEach(({ request }) => emptyStock(request));
+
 // Puts something in stock that a dish uses.
 async function stock(request, name, qty, dish, use = {}) {
   const { items } = await api(request, 'GET', '/admin/menu');
