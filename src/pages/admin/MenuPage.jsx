@@ -114,6 +114,7 @@ export default function MenuPage() {
                   {item.description && <div className="muted small one-line" title={item.description}>{item.description}</div>}
                   {item.options.length > 0 && <div className="muted small one-line">ตัวเลือก: {item.options.map((g) => g.name).join(', ')}</div>}
                 </div>
+                {item.left != null && item.left <= 10 && <span className={`tag ${item.left ? 'state-busy' : 'void'}`}>{item.left ? `ขายได้อีก ${item.left}` : 'ของหมด'}</span>}
                 <span className="item-price">{baht(item.price)}</span>
                 <div className="item-controls">
                   <Switch checked={item.available} onChange={(on) => setAvailable(item, on)} label={`เปิดขาย ${item.name}`} on="ขายอยู่" off="หมด" />

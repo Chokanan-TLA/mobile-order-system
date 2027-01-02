@@ -136,6 +136,53 @@ test('a change that says which tables it touches leaves the others to the custom
   }
 });
 
+test('the history from before it kept units gets those of today, marked as a guess, and nothing is lost', async () => {
+  const db = await database();
+  await db.rows('CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+  for (const { id, sql } of MIGRATIONS.slice(0, MIGRATIONS.findIndex((m) => m.id === '012-stock-history'))) {
+    for (const statement of sql) await db.rows(statement);
+    await db.rows('INSERT INTO schema_migrations (id) VALUES ($1)', [id]);
+  }
+  const thing = (shop_id, name) => add(db, 'stock_items', { shop_id, name, category: 'ของสด', unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, qty: 5 });
+  await db.rows(`INSERT INTO shops (slug) VALUES ('second')`);
+  const ids = [await thing(1, 'Cola'), await thing(1, 'cola'), await thing(2, 'Cola')];
+  for (const [i, id] of ids.entries()) await add(db, 'stock_changes', { shop_id: i < 2 ? 1 : 2, stock_item_id: id, kind: 'count', change: 5, left_after: 5 });
+  await add(db, 'stock_changes', { shop_id: 1, stock_item_id: ids[0], kind: 'count', change: 0, left_after: 5 });
+  await migrate(db.client);
+
+  assert.deepEqual(await db.rows('SELECT stock_item_id, unit, pack_name, pack_size::float8, unit_estimated, change::float8 FROM stock_changes ORDER BY id'),
+    [...ids, ids[0]].map((id, i) => ({ stock_item_id: id, unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, unit_estimated: true, change: i < 3 ? 5 : 0 })));
+  assert.deepEqual((await db.rows('SELECT kind FROM stock_changes ORDER BY id')).map((c) => c.kind), ['start', 'start', 'start', 'count'], 'only the first line of each');
+  // Two of the same name could not both stay; the other shop has nothing to do with it.
+  assert.deepEqual(await db.rows('SELECT name, qty::float8, retired_at FROM stock_items ORDER BY id'),
+    ['Cola', `cola (${ids[1]})`, 'Cola'].map((name) => ({ name, qty: 5, retired_at: null })));
+});
+
+test('what a choice takes from the stock moves from its name to its id, and what matches nothing is kept', async () => {
+  const db = await database();
+  await db.rows('CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+  for (const { id, sql } of MIGRATIONS.slice(0, MIGRATIONS.findIndex((m) => m.id === '014-choice-ids'))) {
+    for (const statement of sql) await db.rows(statement);
+    await db.rows('INSERT INTO schema_migrations (id) VALUES ($1)', [id]);
+  }
+  const options = [{ name: 'เนื้อ', required: true, max: 1, choices: [{ name: 'หมู', price: 0 }, { name: 'กุ้ง', price: 20.5 }] }, { name: 'ขนาด', required: false, max: 2, choices: [{ name: 'กุ้ง', price: 1 }] }];
+  const dish = await add(db, 'menu_items', { shop_id: 1, name: 'ผัดไทย', price: 70, options: JSON.stringify(options) });
+  const plain = await add(db, 'menu_items', { shop_id: 1, name: 'น้ำเปล่า', price: 15 });
+  const thing = await add(db, 'stock_items', { shop_id: 1, name: 'กุ้ง', category: 'ของสด', unit: 'ตัว' });
+  const use = (menu_item_id, option_group, option_choice) => add(db, 'stock_uses', { shop_id: 1, stock_item_id: thing, menu_item_id, option_group, option_choice, qty: 1 });
+  await use(dish, 'เนื้อ', 'กุ้ง'); await use(dish, 'ขนาด', 'กุ้ง'); await use(dish, 'เนื้อ', 'ปู'); await use(plain, '', '');
+  await migrate(db.client);
+
+  const [now, water] = await db.rows('SELECT options FROM menu_items WHERE id = ANY($1) ORDER BY id', [[dish, plain]]);
+  assert.deepEqual(now.options.map((g) => ({ ...g, choices: g.choices.map(({ id, ...c }) => c) })), options);
+  assert.deepEqual(water.options, []);
+  const ids = now.options.flatMap((g) => g.choices.map((c) => c.id));
+  assert.equal(new Set(ids).size, 3);
+  const uses = await db.rows('SELECT option_choice_id AS id, option_choice AS name FROM stock_uses ORDER BY stock_uses.id');
+  assert.deepEqual([uses[0].id, uses[1].id, uses[3]], [ids[1], ids[2], { id: '', name: '' }]);
+  assert.ok(uses[2].name === 'ปู' && uses[2].id && !ids.includes(uses[2].id));
+});
+
 test('a row that does not say whose it is cannot be saved', async () => {
   const db = await shopInUse();
   await migrate(db.client);
@@ -195,9 +242,10 @@ test('every table with data of a shop says whose it is', async () => {
     SELECT t.table_name AS name, c.is_nullable FROM information_schema.tables t
     LEFT JOIN information_schema.columns c ON c.table_schema = t.table_schema AND c.table_name = t.table_name AND c.column_name = 'shop_id'
     WHERE t.table_schema = 'public' ORDER BY 1`);
-  assert.deepEqual(tables.filter((t) => t.is_nullable === 'NO').map((t) => t.name), [...SHOP_TABLES, 'devices', 'password_links', 'sessions', 'shop_members'].sort());
-  // Not of one shop: the shops themselves, people (who can work in several) and what was done on the platform.
-  assert.deepEqual(tables.filter((t) => t.is_nullable !== 'NO').map((t) => t.name), ['audit_logs', 'schema_migrations', 'shops', 'sign_in_tries', 'users']);
+  assert.deepEqual(tables.filter((t) => t.is_nullable === 'NO').map((t) => t.name), [...SHOP_TABLES, 'devices', 'password_links', 'sessions', 'shop_members', 'stock_changes', 'stock_items', 'stock_uses'].sort());
+  // Not of one shop: the shops themselves, people (who can work in several) and what was done on the platform,
+  // and people who ask for a shop.
+  assert.deepEqual(tables.filter((t) => t.is_nullable !== 'NO').map((t) => t.name), ['audit_logs', 'schema_migrations', 'shop_applications', 'shops', 'sign_in_tries', 'users']);
 });
 
 test('people can work in several shops, with one role in each', async () => {
@@ -233,6 +281,10 @@ test('a row can only belong to rows of its own shop, and deleting still leaves t
     'service_requests FOREIGN KEY (shop_id, table_id) REFERENCES tables(shop_id, id) ON DELETE CASCADE',
     'sessions FOREIGN KEY (shop_id, device_id) REFERENCES devices(shop_id, id) ON DELETE CASCADE',
     'sessions FOREIGN KEY (shop_id, user_id) REFERENCES shop_members(shop_id, user_id) ON DELETE CASCADE',
+    'stock_changes FOREIGN KEY (shop_id, order_id) REFERENCES orders(shop_id, id) ON DELETE CASCADE',
+    'stock_changes FOREIGN KEY (shop_id, stock_item_id) REFERENCES stock_items(shop_id, id) ON DELETE CASCADE',
+    'stock_uses FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE',
+    'stock_uses FOREIGN KEY (shop_id, stock_item_id) REFERENCES stock_items(shop_id, id) ON DELETE CASCADE',
   ]);
 
   await db.rows('UPDATE order_items SET menu_item_id = 1');

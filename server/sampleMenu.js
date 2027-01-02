@@ -1,3 +1,4 @@
+import { withChoiceIds } from './choices.js';
 import { newToken } from './token.js';
 
 // A menu and five tables to try everything with. No shop gets them by itself:
@@ -35,7 +36,7 @@ export async function addSampleMenu(db, shopId) {
   for (const [c, name, desc, price, opts] of items) {
     await db.query(
       'INSERT INTO menu_items (shop_id, category_id, name, description, price, options, sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-      [shopId, c, name, desc, price, JSON.stringify(opts), i++],
+      [shopId, c, name, desc, price, JSON.stringify(withChoiceIds(opts)), i++],
     );
   }
   for (let t = 1; t <= 5; t++) {

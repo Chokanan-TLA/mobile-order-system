@@ -1,4 +1,5 @@
 import { addSampleMenu } from './sampleMenu.js';
+import { KEEP_DAYS } from '../shared/application.js';
 
 // The tables as first released. Every statement is safe to run again, so this
 // also works on databases created before the migrations list below existed.
@@ -8,7 +9,7 @@ const BASE = [
     name TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0
   )`,
-  // options: [{ name, required, max, choices: [{ name, price }] }]
+  // options: [{ name, required, max, choices: [{ id, name, price }] }]
   `CREATE TABLE IF NOT EXISTS menu_items (
     id SERIAL PRIMARY KEY,
     category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
@@ -330,6 +331,157 @@ export const MIGRATIONS = [
       'ALTER TABLE sessions ADD COLUMN viewing_shop_id INTEGER REFERENCES shops(id), ADD COLUMN viewing_until TIMESTAMPTZ',
     ],
   },
+  {
+    // What a shop has in stock and what dishes take from it (stock.js). The version
+    // before knows nothing of it: while that one runs, orders take nothing.
+    id: '011-stock-items',
+    busy: ['shops', 'menu_items', 'orders'],
+    sql: [
+      // qty and low_at are in `unit`; 1 pack_name = pack_size of them. low_at: warn
+      // when this much or less is left. stops_sale: at 0, what uses it is sold out.
+      `CREATE TABLE stock_items (
+        id SERIAL PRIMARY KEY,
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        name TEXT NOT NULL,
+        category TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        pack_name TEXT NOT NULL DEFAULT '',
+        pack_size NUMERIC(12,3),
+        qty NUMERIC(12,3) NOT NULL DEFAULT 0,
+        low_at NUMERIC(12,3) NOT NULL DEFAULT 0,
+        stops_sale BOOLEAN NOT NULL DEFAULT TRUE,
+        UNIQUE (shop_id, id)
+      )`,
+      // How much one plate takes: always, or ('option_group' filled in) only with
+      // this choice. By name, like the options of a dish and of an order.
+      `CREATE TABLE stock_uses (
+        id SERIAL PRIMARY KEY,
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        stock_item_id INTEGER NOT NULL,
+        menu_item_id INTEGER NOT NULL,
+        option_group TEXT NOT NULL DEFAULT '',
+        option_choice TEXT NOT NULL DEFAULT '',
+        qty NUMERIC(12,3) NOT NULL CHECK (qty > 0),
+        UNIQUE (shop_id, stock_item_id, menu_item_id, option_group, option_choice),
+        FOREIGN KEY (shop_id, stock_item_id) REFERENCES stock_items(shop_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (shop_id, menu_item_id) REFERENCES menu_items(shop_id, id) ON DELETE CASCADE
+      )`,
+      'CREATE INDEX stock_uses_dish_idx ON stock_uses(shop_id, menu_item_id)',
+      // Every change. kind: 'in' | 'out' | 'count' by hand, 'order' | 'return' by an order.
+      `CREATE TABLE stock_changes (
+        id SERIAL PRIMARY KEY,
+        shop_id INTEGER NOT NULL REFERENCES shops(id),
+        stock_item_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        change NUMERIC(12,3) NOT NULL,
+        left_after NUMERIC(12,3) NOT NULL,
+        order_id INTEGER,
+        by_name TEXT,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        FOREIGN KEY (shop_id, stock_item_id) REFERENCES stock_items(shop_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (shop_id, order_id) REFERENCES orders(shop_id, id) ON DELETE CASCADE
+      )`,
+      'CREATE INDEX stock_changes_item_idx ON stock_changes(shop_id, stock_item_id, id)',
+      'CREATE INDEX stock_changes_order_idx ON stock_changes(shop_id, order_id)',
+      ...['stock_items', 'stock_uses', 'stock_changes'].flatMap((table) => [...rowSecurity(table), `GRANT USAGE ON SEQUENCE ${table}_id_seq TO ${SHOP_ROLE}`]),
+    ],
+  },
+  {
+    // The history of the stock stays true: every line keeps the units of its moment,
+    // and things are retired instead of deleted. Goes live together with 011, so no
+    // version before it writes to these tables.
+    id: '012-stock-history',
+    busy: ['stock_items', 'stock_changes'],
+    sql: [
+      // unit_estimated: from before this, when only the units of today were known.
+      // details: what was edited, see changesOf in stock.js. More kinds: 'edit' | 'retire' | 'restore'.
+      `ALTER TABLE stock_changes ADD COLUMN unit TEXT, ADD COLUMN pack_name TEXT NOT NULL DEFAULT '', ADD COLUMN pack_size NUMERIC(12,3),
+        ADD COLUMN unit_estimated BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN details JSONB`,
+      `UPDATE stock_changes c SET unit = s.unit, pack_name = s.pack_name, pack_size = s.pack_size, unit_estimated = TRUE
+       FROM stock_items s WHERE s.shop_id = c.shop_id AND s.id = c.stock_item_id`,
+      'ALTER TABLE stock_changes ALTER COLUMN unit SET NOT NULL',
+      'ALTER TABLE stock_items ADD COLUMN retired_at TIMESTAMPTZ',
+      // Two people could save the same name at the same moment.
+      `UPDATE stock_items s SET name = s.name || ' (' || s.id || ')' WHERE EXISTS (
+         SELECT 1 FROM stock_items first WHERE first.shop_id = s.shop_id AND lower(first.name) = lower(s.name) AND first.id < s.id)`,
+      'CREATE UNIQUE INDEX stock_items_name_idx ON stock_items(shop_id, lower(name)) WHERE retired_at IS NULL',
+    ],
+  },
+  {
+    id: '013-stock-reasons',
+    busy: ['stock_changes'],
+    sql: [
+      // One of OUT_REASONS in shared/stock.js, for 'out' only. NULL: from before it was asked.
+      'ALTER TABLE stock_changes ADD COLUMN reason TEXT',
+      // What there was when the thing was added, always its first line, is a kind of its own.
+      `UPDATE stock_changes c SET kind = 'start' WHERE kind = 'count'
+       AND NOT EXISTS (SELECT 1 FROM stock_changes b WHERE b.shop_id = c.shop_id AND b.stock_item_id = c.stock_item_id AND b.id < c.id)`,
+    ],
+  },
+  {
+    // What a choice takes from the stock hangs on an id, and no longer on its
+    // name: see choices.js. The version before ignores the ids, and a dish that it
+    // saves loses them.
+    id: '014-choice-ids',
+    busy: ['menu_items', 'stock_uses'],
+    sql: [
+      `UPDATE menu_items SET options = (
+         SELECT jsonb_agg(g.value || jsonb_build_object('choices', (
+           SELECT COALESCE(jsonb_agg(c.value || jsonb_build_object('id', gen_random_uuid()) ORDER BY c.n), '[]')
+           FROM jsonb_array_elements(g.value->'choices') WITH ORDINALITY c(value, n))) ORDER BY g.n)
+         FROM jsonb_array_elements(options) WITH ORDINALITY g(value, n))
+       WHERE options <> '[]'`,
+      // '' = every time. The names stay, to say which choice it was once that is gone.
+      `ALTER TABLE stock_uses ADD COLUMN option_choice_id TEXT NOT NULL DEFAULT ''`,
+      // A choice that had been renamed already gets an id that nothing has: the
+      // stock page says that it is gone.
+      `UPDATE stock_uses u SET option_choice_id = COALESCE((
+         SELECT c->>'id' FROM menu_items i, jsonb_array_elements(i.options) g, jsonb_array_elements(g->'choices') c
+         WHERE i.shop_id = u.shop_id AND i.id = u.menu_item_id AND g->>'name' = u.option_group AND c->>'name' = u.option_choice LIMIT 1
+       ), gen_random_uuid()::text) WHERE option_group <> ''`,
+      // Unique by name until now.
+      `DO $$ DECLARE rule TEXT; BEGIN
+         SELECT conname INTO STRICT rule FROM pg_constraint WHERE conrelid = 'stock_uses'::regclass AND contype = 'u';
+         EXECUTE format('ALTER TABLE stock_uses DROP CONSTRAINT %I', rule);
+       END $$`,
+      'CREATE UNIQUE INDEX stock_uses_choice_idx ON stock_uses(shop_id, stock_item_id, menu_item_id, option_choice_id)',
+    ],
+  },
+  // 011 to 014 are the stock.
+  {
+    // People who ask for a shop (applications.js). The shop role gets no rights on it.
+    id: '015-shop-applications',
+    busy: ['shops'],
+    sql: [
+      // token_hash: of the secret that the applicant got. status: 'pending' | 'approved' | 'rejected'.
+      // What came of it: opened_shop_id, its owner (user_id), and whether that account was made for it.
+      `CREATE TABLE shop_applications (
+        id SERIAL PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+        shop_name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        province TEXT NOT NULL,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        email TEXT NOT NULL,
+        line_id TEXT NOT NULL DEFAULT '',
+        table_count TEXT NOT NULL DEFAULT '',
+        page_url TEXT NOT NULL DEFAULT '',
+        message TEXT NOT NULL DEFAULT '',
+        consent_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        reason TEXT NOT NULL DEFAULT '',
+        decided_at TIMESTAMPTZ,
+        decided_by INTEGER REFERENCES users(id),
+        opened_shop_id INTEGER REFERENCES shops(id),
+        user_id INTEGER REFERENCES users(id),
+        new_account BOOLEAN NOT NULL DEFAULT FALSE
+      )`,
+      'CREATE INDEX shop_applications_status_idx ON shop_applications(status)',
+    ],
+  },
 ];
 
 const isEmpty = async (db) =>
@@ -395,3 +547,8 @@ export const linkOldBills = (db) =>
     WHERE o.bill_id IS NULL AND o.status <> 'cancelled' AND o.table_id = b.table_id
       AND o.created_at >= b.opened_at AND o.created_at <= b.paid_at
       AND NOT EXISTS (SELECT 1 FROM orders linked WHERE linked.bill_id = b.id)`);
+
+// What /apply promises: an application that was turned down is not kept for good.
+// At every start, which is many times a day.
+export const forgetOldApplications = (db) =>
+  db.query(`DELETE FROM shop_applications WHERE status = 'rejected' AND decided_at < now() - $1 * INTERVAL '1 day'`, [KEEP_DAYS]);

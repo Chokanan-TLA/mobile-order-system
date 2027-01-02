@@ -55,7 +55,7 @@ test('nobody but a platform admin gets anything from the platform', async () => 
   const shop = await open();
   const others = [(await person({ role: 'owner' })).cookie, (await person({ role: 'cashier' })).cookie, shop.owner];
   const platform = addresses.filter(([, path]) => path.startsWith('/platform') && path !== '/platform/claim');
-  assert.equal(platform.length, 6);
+  assert.equal(platform.length, 11);
   for (const [method, path] of platform) {
     const at = path.replace(':id', shop.id);
     refused(await send('', method, at), 401);

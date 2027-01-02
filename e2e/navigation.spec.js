@@ -3,7 +3,7 @@ import { emptyRestaurant, expect, openAdmin, openTab, test } from './helpers.js'
 // The title counts what is still waiting, also from other tests.
 test.beforeEach(({ request }) => emptyRestaurant(request));
 
-const TABS = [['เมนู', 'menu'], ['หมวดหมู่', 'categories'], ['โต๊ะ', 'tables'], ['ยอดขาย', 'sales'], ['พนักงาน', 'staff'], ['ตั้งค่า', 'settings']];
+const TABS = [['เมนู', 'menu'], ['หมวดหมู่', 'categories'], ['สต็อก', 'stock'], ['โต๊ะ', 'tables'], ['ยอดขาย', 'sales'], ['พนักงาน', 'staff'], ['ตั้งค่า', 'settings']];
 
 test('every tab has its own address, also after a reload and with the back button', async ({ page }) => {
   await openAdmin(page);

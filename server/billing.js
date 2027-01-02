@@ -3,6 +3,7 @@
 // Every query names that shop as $1.
 import { round2, sumMoney } from '../shared/money.js';
 import { httpError } from './pricing.js';
+import { returnStock } from './stock.js';
 
 export const TZ = 'Asia/Bangkok';
 
@@ -135,6 +136,7 @@ export async function currentBill(db, table, { lock = false } = {}) {
     table_name: table.name,
     opened_at: table.session_started_at,
     order_ids: orders.map((o) => o.id),
+    not_started_ids: orders.filter((o) => o.status === 'new').map((o) => o.id),
     order_count: orders.length,
     unserved: inKitchen.length,
     unserved_total: sum(inKitchen),
@@ -179,7 +181,7 @@ function cashReceived(method, received, total) {
 // The customer has paid: save the bill, mark its orders as paid and free the
 // table. Orders keep their status, so the kitchen still finishes them.
 export async function checkout(db, tableId, { method, seenTotal, received }) {
-  const { order_ids, ...bill } = await takeBill(db, tableId, seenTotal);
+  const { order_ids, not_started_ids, ...bill } = await takeBill(db, tableId, seenTotal);
   let saved = { id: null, bill_no: null, paid_at: null, cash_received: null };
   if (order_ids.length) {
     ({ rows: [saved] } = await db.query(
@@ -196,11 +198,12 @@ export async function checkout(db, tableId, { method, seenTotal, received }) {
 
 // The customers left without paying (or the orders were a mistake): cancel what
 // is unpaid, so it leaves the kitchen and is never counted, and free the table.
-export async function clearTable(db, tableId, { seenTotal, mayCancel }) {
+export async function clearTable(db, tableId, { seenTotal, mayCancel, by }) {
   const bill = await takeBill(db, tableId, seenTotal);
   if (bill.order_count && !mayCancel) throw httpError(403, 'โต๊ะนี้มีออเดอร์ค้างจ่าย ให้เจ้าของร้านหรือผู้จัดการเป็นคนเคลียร์');
   await db.query(
     `UPDATE orders SET status = 'cancelled', updated_at = now() WHERE shop_id = $1 AND id = ANY($2::int[])`, [db.shopId, bill.order_ids]);
+  await returnStock(db, bill.not_started_ids, by);
   const table = await startNewVisit(db, bill.table_id);
   return { ...table, cancelled_orders: bill.order_count, cancelled_total: bill.total };
 }
