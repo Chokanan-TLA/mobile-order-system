@@ -11,16 +11,16 @@ import { inPacks, inUnits, parseAmount, repacked, STOCK_GROUPS, stockItemErrors,
 import AmountInput, { NO_AMOUNT } from './AmountInput.jsx';
 
 const UNITS = ['ขวด', 'กระป๋อง', 'ตัว', 'ชิ้น', 'ฟอง', 'กรัม', 'กก.', 'ลิตร', 'ถุง', 'แพ็ก'];
-const newUse = () => ({ menu_item_id: '', option_group: '', option_choice: '', qty: '1' });
+const EVERY_TIME = { option_choice_id: '', option_group: '', option_choice: '' };
+const newUse = () => ({ menu_item_id: '', ...EVERY_TIME, qty: '1' });
 export const newStockItem = () => ({ name: '', category: STOCK_GROUPS[0], unit: '', pack_name: '', pack_size: '', low_at: '', stops_sale: true, uses: [] });
 
-// Which choice of the dish takes this, as the value of a <select>.
-const choiceKey = (group, choice) => (group ? JSON.stringify([group, choice]) : '');
+// The choices of the dish that can take this, as [id, label].
 function choicesOf(dish, use) {
-  const all = (dish?.options ?? []).flatMap((g) => g.choices.map((c) => [choiceKey(g.name, c.name), `เมื่อเลือก ${c.name}`]));
-  const now = choiceKey(use.option_group, use.option_choice);
-  // The options of the dish were changed since.
-  return now && !all.some(([key]) => key === now) ? [...all, [now, `${use.option_choice} (ไม่มีตัวเลือกนี้แล้ว)`]] : all;
+  const all = (dish?.options ?? []).flatMap((g) => g.choices.map((c) => [c.id, `เมื่อเลือก ${c.name}`]));
+  const now = use.option_choice_id;
+  // The choice was deleted since.
+  return now && !all.some(([id]) => id === now) ? [...all, [now, `${use.option_choice} (ไม่มีตัวเลือกนี้แล้ว)`]] : all;
 }
 
 // Adds something to the stock, or changes what it is and which dishes use it.
@@ -128,17 +128,17 @@ export default function StockEditor({ item, dishes, onClose, onSaved, onRetire, 
         const choices = choicesOf(dish, use);
         return (
           <div key={i} className="opt-editor stock-use">
-            <select aria-label="เมนู" value={use.menu_item_id} {...errors.input(`uses.${i}.menu_item_id`)} onChange={(e) => setUse(i, { menu_item_id: e.target.value, option_group: '', option_choice: '' })}>
+            <select aria-label="เมนู" value={use.menu_item_id} {...errors.input(`uses.${i}.menu_item_id`)} onChange={(e) => setUse(i, { menu_item_id: e.target.value, ...EVERY_TIME })}>
               <option value="">— เลือกเมนู —</option>
               {dishes.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
             {choices.length > 0 && (
               <select
-                aria-label="ใช้เมื่อไร" value={choiceKey(use.option_group, use.option_choice)}
-                onChange={(e) => { const [group, choice] = e.target.value ? JSON.parse(e.target.value) : ['', '']; setUse(i, { option_group: group, option_choice: choice }); }}
+                aria-label="ใช้เมื่อไร" value={use.option_choice_id}
+                onChange={(e) => setUse(i, { ...EVERY_TIME, option_choice_id: e.target.value })}
               >
                 <option value="">ทุกครั้งที่สั่ง</option>
-                {choices.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                {choices.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </select>
             )}
             <label className="check">ใช้ <input className="w80" inputMode="decimal" autoComplete="off" aria-label="ใช้ต่อ 1 ที่" value={use.qty} {...errors.input(`uses.${i}.qty`)} onChange={(e) => setUse(i, { qty: e.target.value })} /> {unit}</label>

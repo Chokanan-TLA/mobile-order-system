@@ -113,6 +113,21 @@ test('taking out says at once when it is too much, and asks why', async ({ page,
   await expect(dialog(page).locator('li').first()).toHaveText(/ตัดออก: อื่นๆ.*แจกลูกค้า.*-2 ขวด/);
 });
 
+test('an order while somebody counts: the form says so and asks to confirm', async ({ page, request }) => {
+  await stock(request, 'น้ำขวด', 10, 'น้ำเปล่า');
+  await openAdmin(page, '/admin/stock');
+  await row(page, 'น้ำขวด').getByRole('button', { name: 'ปรับสต็อก' }).click();
+  await dialog(page).getByRole('button', { name: 'นับใหม่' }).click();
+  await dialog(page).getByLabel('นับได้จริงเท่าไร (ขวด)').fill('9');
+  await order(request, await newTable(request, 'โต๊ะสั่งตอนนับ'), 'น้ำเปล่า', 3);
+  await save(page);
+  await expect(dialog(page).getByRole('alert')).toContainText('ยอดเปลี่ยนจาก 10 ขวด เป็น 7 ขวด');
+  await expect(dialog(page)).toContainText('ตอนนี้เหลือ 7 ขวด เปลี่ยนเป็น 9 ขวด');
+  await dialog(page).getByLabel('นับได้จริงเท่าไร (ขวด)').fill('6');
+  await save(page);
+  await expect(row(page, 'น้ำขวด').locator('.stock-left')).toHaveText('เหลือ 6 ขวด');
+});
+
 test('a plate takes from the stock only with the choice that uses it', async ({ page, request }) => {
   await stock(request, 'กุ้งแม่น้ำ', 4, 'ผัดไทย');
   await openAdmin(page, '/admin/stock');
@@ -144,7 +159,7 @@ test('customers see how many are left, cannot order more, and see when it is sol
   await expect(dialog(page).getByRole('button', { name: 'อยู่ในตะกร้าครบแล้ว' })).toBeDisabled();
   await page.keyboard.press('Escape');
 
-  await api(request, 'POST', `/admin/stock/${id}/moves`, { kind: 'count', qty: 2 }); // somebody else was faster
+  await api(request, 'POST', `/admin/stock/${id}/moves`, { kind: 'count', qty: 2, seen: 3 }); // somebody else was faster
   await page.getByRole('button', { name: /ดูตะกร้า/ }).click();
   await expect(dialog(page)).toContainText('เหลือแค่ 2 กรุณาลดจำนวน');
   await expect(dialog(page).getByRole('button', { name: 'ลดจำนวนรายการที่เหลือไม่พอก่อน' })).toBeDisabled();

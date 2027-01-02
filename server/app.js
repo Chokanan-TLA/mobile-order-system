@@ -2,6 +2,7 @@ import express from 'express';
 import * as accounts from './accounts.js';
 import { inShop, query } from './db.js';
 import { newToken } from './token.js';
+import { withChoiceIds } from './choices.js';
 import { priceLine, httpError, ORDER_STATUSES } from './pricing.js';
 import {
   checkout, clearTable, currentBill, kitchenOrders, newOrders, openCalls, orderById, salesReport, tableById, tableCalls, tablesOverview,
@@ -13,7 +14,7 @@ import { billWithPayment, loadSettings, saveSettings, settingPicture } from './s
 import * as platform from './platform.js';
 import { allow, allowPlatform } from './staff.js';
 import {
-  addStockItem, changeStock, countLow, editStockItem, menuStock, noteDeletedDish, restoreStockItem, retireStockItem, returnStock, stockHistory, stockList, takeStock,
+  addStockItem, changeStock, countLow, editStockItem, noteDeletedDish, restoreStockItem, retireStockItem, returnStock, stockHistory, stockList, takeStock, withStock,
 } from './stock.js';
 import { isWhole, itemErrors } from '../shared/menuItem.js';
 import { parseMoney, sumMoney } from '../shared/money.js';
@@ -95,13 +96,8 @@ async function menuOf(db) {
 const FEW = 10;
 api.get('/tables/:token/menu', live, forTable(async (db) => {
   const menu = await menuOf(db);
-  const stock = await menuStock(db);
-  const items = menu.items.map((item) => {
-    const left = stock.left[item.id];
-    const options = item.options.map((g) => ({ ...g, choices: g.choices.map((c) => (stock.isOut(item.id, g.name, c.name) ? { ...c, out: true } : c)) }));
-    return { ...item, options, available: item.available && left !== 0, left: left <= FEW ? left : null };
-  });
-  return { ...menu, items };
+  const items = await withStock(db, menu.items);
+  return { ...menu, items: items.map((i) => ({ ...i, available: i.available && i.left !== 0, left: i.left <= FEW ? i.left : null })) };
 }));
 
 // Sends a picture that is kept in the settings. Its address changes with the
@@ -296,8 +292,7 @@ admin.get('/live', live, forStaff('bills', async (db, req) => ({
 // left: for how many there is enough in stock, null when nothing limits the dish.
 admin.get('/menu', forStaff('available', async (db) => {
   const menu = await menuOf(db);
-  const { left } = await menuStock(db);
-  return { ...menu, items: menu.items.map((item) => ({ ...item, left: left[item.id] ?? null })) };
+  return { ...menu, items: await withStock(db, menu.items) };
 }));
 
 admin.get('/categories', forStaff('available', async (db) =>
@@ -356,7 +351,7 @@ function cleanItem(body = {}) {
       name: trimmed(g?.name),
       required: !!g?.required,
       max: g?.max ?? 1,
-      choices: (Array.isArray(g?.choices) ? g.choices : []).map((c) => ({ name: trimmed(c?.name), price: c?.price })),
+      choices: (Array.isArray(g?.choices) ? g.choices : []).map((c) => ({ id: c?.id, name: trimmed(c?.name), price: c?.price })),
     })),
   };
   const [problem] = Object.values(itemErrors(item));
@@ -368,11 +363,11 @@ function cleanItem(body = {}) {
     price: parseMoney(body.price),
     image_url: trimmed(body.image_url),
     available: body.available !== false,
-    options: JSON.stringify(item.options.map((g) => ({
+    options: item.options.map((g) => ({
       ...g,
       max: Number(g.max),
       choices: g.choices.map((c) => ({ ...c, price: parseMoney(c.price) || 0 })),
-    }))),
+    })),
     sort_order: sortOrder(body),
   };
 }
@@ -380,12 +375,14 @@ function cleanItem(body = {}) {
 // Runs `sql` with the shop as $1 and the item's fields as $2 to $9. A newly
 // uploaded picture (body.image_data, a data: URL) is saved with it and replaces
 // image_url.
-async function saveItem(db, body, sql, ...more) {
+async function saveItem(db, body, sql, itemId = null) {
   const i = cleanItem(body);
+  const { rows: [before] } = await db.query('SELECT options FROM menu_items WHERE shop_id = $1 AND id = $2 FOR UPDATE', [db.shopId, itemId]);
+  const options = JSON.stringify(withChoiceIds(i.options, before?.options));
   if (i.category_id !== null) await categoryById(db, i.category_id);
   if (body.image_data) i.image_url = await saveImage(db, body.image_data);
   const { rows } = await db.query(sql, [
-    db.shopId, i.category_id, i.name, i.description, i.price, i.image_url, i.available, i.options, i.sort_order, ...more,
+    db.shopId, i.category_id, i.name, i.description, i.price, i.image_url, i.available, options, i.sort_order, ...(itemId === null ? [] : [itemId]),
   ]);
   if (!rows[0]) throw httpError(404, 'ไม่พบเมนู');
   await deleteUnusedImages(db);
@@ -565,7 +562,7 @@ app.use('/api', api);
 app.use((err, _req, res, _next) => {
   const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: status >= 500 ? 'เกิดข้อผิดพลาดในระบบ' : err.message });
+  res.status(status).json(status >= 500 ? { error: 'เกิดข้อผิดพลาดในระบบ' } : { error: err.message, ...err.data });
 });
 
 // For the test that tries every address across shops (shops.test.js).

@@ -11,7 +11,10 @@ import AmountInput, { NO_AMOUNT } from './AmountInput.jsx';
 const KINDS = [['in', 'รับเข้า', 'ซื้อมาเท่าไร'], ['out', 'ตัดออก', 'เสีย หาย หรือใช้ไปเท่าไร'], ['count', 'นับใหม่', 'นับได้จริงเท่าไร']];
 
 // Goods came in, something was used up, or somebody counted what there is.
-export default function StockChange({ item, onClose, onSaved }) {
+export default function StockChange({ item: opened, onClose: leave, onSaved }) {
+  const [item, setItem] = useState(opened);
+  const [changed, setChanged] = useState(''); // what the server says when the amount is another one by now
+  const onClose = changed ? onSaved : leave;
   const [kind, setKind] = useState('in');
   const [amount, setAmount] = useState(NO_AMOUNT);
   const [reason, setReason] = useState('');
@@ -28,11 +31,16 @@ export default function StockChange({ item, onClose, onSaved }) {
     if (!errors.check(e)) return;
     setSaving(true);
     try {
-      const saved = await api(`/admin/stock/${item.id}/moves`, { method: 'POST', body: { kind, qty: total, note, reason } });
+      const saved = await api(`/admin/stock/${item.id}/moves`, { method: 'POST', body: { kind, qty: total, note, reason, seen: item.qty } });
       toast(`${item.name}: เหลือ ${inPacks(saved, saved.qty)}`);
       onSaved();
     } catch (err) {
-      alertDialog(err.message, { title: 'บันทึกไม่สำเร็จ' });
+      if (err.data?.item) {
+        setItem(err.data.item);
+        setChanged(err.message);
+      } else {
+        alertDialog(err.message, { title: 'บันทึกไม่สำเร็จ' });
+      }
       setSaving(false);
     }
   };
@@ -56,6 +64,7 @@ export default function StockChange({ item, onClose, onSaved }) {
         <AmountInput label={KINDS.find(([key]) => key === kind)[2]} item={item} value={amount} error={tooMuch ? { 'aria-invalid': true, 'aria-describedby': 'stock-too-much' } : errors.input('qty')} onChange={setAmount} autoFocus />
         {tooMuch ? <small id="stock-too-much" role="alert" className="field-error">{problem}</small> : errors.message('qty')}
       </div>
+      {changed && kind === 'count' && <p role="alert" className="amount-sum warn">{changed}</p>}
       <p>ตอนนี้เหลือ {inPacks(item, item.qty)}{!problem && <> เปลี่ยนเป็น <strong>{inPacks(item, round3(after))}</strong></>}</p>
       {kind === 'out' && (
         <label className="field">

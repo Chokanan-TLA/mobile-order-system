@@ -17,7 +17,7 @@ const day = (iso) => new Date(iso).toLocaleDateString('th-TH', { day: 'numeric',
 
 // "ใช้ใน ข้าวกะเพรา (กุ้ง), ผัดไทย"
 function usedIn({ uses }) {
-  const names = [...new Set(uses.map((u) => (u.option_choice ? `${u.name} (${u.option_choice})` : u.name)))];
+  const names = [...new Set(uses.map((u) => (u.option_choice ? `${u.name} (${u.option_choice}${u.choice_gone ? ' ไม่มีตัวเลือกนี้แล้ว' : ''})` : u.name)))];
   return names.length ? `ใช้ใน ${names.join(', ')}` : 'ปรับจำนวนเอง';
 }
 

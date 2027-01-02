@@ -19,8 +19,8 @@ const add = async (name, unit, qty, uses = [], more = {}) => {
   assert.equal(status, 201, body.error);
   return body.id;
 };
-const change = (id, kind, qty, note, reason = 'ของเสีย') => post(`/admin/stock/${id}/moves`, { kind, qty, note, reason });
-const left = async (id) => (await get('/admin/stock')).find((i) => i.id === id).qty;
+const change = async (id, kind, qty, note, reason = 'ของเสีย') => post(`/admin/stock/${id}/moves`, { kind, qty, note, reason, seen: await left(id) });
+const left = async (id) => (await get('/admin/stock')).find((i) => i.id === id)?.qty;
 const seen = async (name) => (await get(`/tables/${table.token}/menu`)).items.find((i) => i.name === name);
 const buy = (...items) => post('/orders', { tableToken: table.token, items: items.map(([name, qty, choices = { 0: [0], 1: [0] }]) => ({ menuItemId: dish[name], qty, choices })) });
 const MEAT = 'เลือกเนื้อสัตว์';
@@ -71,7 +71,23 @@ test('nobody can order more than there is, and nothing of a refused order is tak
   assert.equal(await refusal(['ผัดไทย', 1, { 0: [2] }]), 'ผัดไทย (กุ้ง) หมดชั่วคราว');
 });
 
-test('two tables that order the last one at the same moment: one gets it', async () => {
+test('two orders at the same moment for the last one: one succeeds, one is refused, none is left', async () => {
+  const water = await add('น้ำขวด', 'ขวด', 1, [['น้ำเปล่า', 1]]);
+  const answers = await Promise.all([buy(['น้ำเปล่า', 1]), buy(['น้ำเปล่า', 1])]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), [201, 409]);
+  assert.equal(await left(water), 0);
+  assert.equal((await get(`/tables/${table.token}/orders`)).length, 1);
+});
+
+test('an order cancelled twice at the same moment gives back once', async () => {
+  const water = await add('น้ำขวด', 'ขวด', 10, [['น้ำเปล่า', 1]]);
+  const mistake = await order(table, 'น้ำเปล่า', 3);
+  await Promise.all([setStatus(mistake, 'cancelled'), setStatus(mistake, 'cancelled')]);
+  assert.equal(await left(water), 10);
+  assert.equal((await get(`/admin/stock/${water}/moves`)).filter((m) => m.kind === 'return').length, 1);
+});
+
+test('two tables that order the last of two things in another order: one gets it', async () => {
   const water = await add('น้ำขวด', 'ขวด', 1, [['น้ำเปล่า', 1]]);
   await add('ชา', 'แก้ว', 1, [['ชาไทยเย็น', 1]]);
   const answers = await Promise.all([buy(['น้ำเปล่า', 1], ['ชาไทยเย็น', 1]), buy(['ชาไทยเย็น', 1], ['น้ำเปล่า', 1]), buy(['น้ำเปล่า', 1])]);
@@ -286,4 +302,85 @@ test('taking something out needs a reason, and another reason a note; the histor
   assert.deepEqual((await get(`/admin/stock/${id}/moves`)).map((m) => [m.kind, m.change, m.reason, m.note]), [
     ['in', 5, null, ''], ['out', -2, 'อื่นๆ', 'แจกเพื่อนบ้าน'], ['out', -1, 'ใช้ในครัว', ''], ['start', 10, null, ''],
   ]);
+});
+
+test('an order that came in while somebody counted is not undone: they hear of it and confirm', async () => {
+  const id = await add('น้ำขวด', 'ขวด', 10, [['น้ำเปล่า', 1]]);
+  const count = (seen) => post(`/admin/stock/${id}/moves`, { kind: 'count', qty: 9, seen });
+  await order(table, 'น้ำเปล่า', 3);
+  const refused = await count(10);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /ยอดเปลี่ยนจาก 10 ขวด เป็น 7 ขวด/);
+  assert.equal(refused.body.item.qty, 7);
+  assert.equal((await count()).status, 409, 'without saying what was seen');
+  assert.equal(await left(id), 7);
+  assert.equal((await count(refused.body.item.qty)).status, 200);
+  assert.equal(await left(id), 9);
+});
+
+const choiceNames = (item) => item.options[0].choices.map((c) => c.name);
+const dishNow = async (name) => (await get('/admin/menu')).items.find((i) => i.name === name);
+// A dish with one group where something must be chosen.
+async function dishOf(name, ...choices) {
+  const { body } = await post('/admin/items', { name, price: 50, options: [{ name: 'เนื้อ', required: true, max: 1, choices: choices.map((c) => ({ name: c })) }] });
+  dish[name] = body.id;
+  return body;
+}
+
+test('when the shrimp is out, pork can still be ordered; when nothing is left to choose, the dish is sold out', async () => {
+  const noodles = await dishOf('บะหมี่', 'หมูแดง', 'กุ้ง');
+  const pork = await add('หมูแดง', 'ชิ้น', 5, [['บะหมี่', 5, 'เนื้อ', 'หมูแดง']]);
+  await add('กุ้ง', 'ตัว', 0, [['บะหมี่', 1, 'เนื้อ', 'กุ้ง']]);
+  const menu = await seen('บะหมี่');
+  assert.deepEqual([menu.available, menu.options[0].choices.map((c) => !!c.out)], [true, [false, true]]);
+  assert.equal((await buy(['บะหมี่', 1, { 0: [1] }])).status, 409);
+  assert.equal((await buy(['บะหมี่', 1, { 0: [0] }])).status, 201);
+  assert.equal(await left(pork), 0);
+  assert.deepEqual([(await seen('บะหมี่')).available, (await dishNow('บะหมี่')).left], [false, 0]);
+
+  // Nobody has to choose here, so the dish goes without.
+  await put(`/admin/items/${noodles.id}`, { ...noodles, options: [{ ...noodles.options[0], required: false }] });
+  assert.equal((await seen('บะหมี่')).available, true);
+  await del(`/admin/items/${noodles.id}`);
+});
+
+test('a choice that is renamed or moved still takes from the same thing', async () => {
+  const made = await dishOf('บะหมี่', 'หมูแดง', 'กุ้ง');
+  const shrimp = await add('กุ้ง', 'ตัว', 10, [['บะหมี่', 2, 'เนื้อ', 'กุ้ง']]);
+  const [group] = made.options;
+  const [pork, prawn] = group.choices;
+  const save = (...choices) => put(`/admin/items/${made.id}`, { ...made, options: [{ ...group, name: 'ใส่อะไร', choices }] });
+  await save({ ...prawn, name: 'กุ้งแม่น้ำ' }, { ...pork, name: 'กุ้ง' }); // and now another one has the old name
+  assert.equal((await buy(['บะหมี่', 1, { 0: [1] }])).status, 201);
+  assert.equal(await left(shrimp), 10);
+  assert.equal((await buy(['บะหมี่', 1, { 0: [0] }])).status, 201);
+  assert.equal(await left(shrimp), 8);
+  const [{ uses: [use] }] = await get('/admin/stock');
+  assert.deepEqual([use.option_group, use.option_choice, use.choice_gone], ['ใส่อะไร', 'กุ้งแม่น้ำ', false]);
+
+  // Deleted: it is said, can be kept as it is, and not be chosen again.
+  await save(pork);
+  const [item] = await get('/admin/stock');
+  assert.equal(item.uses[0].choice_gone, true);
+  assert.equal((await put(`/admin/stock/${shrimp}`, item)).status, 200);
+  assert.equal((await put(`/admin/stock/${await add('ปู', 'ตัว', 1)}`, { ...item, name: 'ปู' })).status, 409);
+  assert.equal((await buy(['บะหมี่', 1, { 0: [0] }])).status, 201);
+  assert.equal(await left(shrimp), 8);
+  await del(`/admin/items/${made.id}`);
+});
+
+test('the id of a choice comes from the server, and pages without ids keep the one they mean', async () => {
+  const made = await dishOf('บะหมี่', 'หมูแดง', 'กุ้ง');
+  const ids = async () => (await dishNow('บะหมี่')).options[0].choices.map((c) => c.id);
+  const before = await ids();
+  assert.equal(new Set(before).size, 2);
+  const save = (choices) => put(`/admin/items/${made.id}`, { ...made, options: [{ ...made.options[0], choices }] });
+  await save([{ name: 'กุ้ง' }, { name: 'หมูแดง' }]);
+  assert.deepEqual(await ids(), [before[1], before[0]]);
+  await save([{ name: 'ก', id: before[0] }, { name: 'ข', id: before[0] }, { name: 'ค', id: 'made-up' }]);
+  const after = await ids();
+  assert.equal(after[0], before[0]);
+  assert.equal(new Set([...after, ...before, 'made-up']).size, 5);
+  assert.deepEqual(choiceNames(await dishNow('บะหมี่')), ['ก', 'ข', 'ค']);
+  await del(`/admin/items/${made.id}`);
 });

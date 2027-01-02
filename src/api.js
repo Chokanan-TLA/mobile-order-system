@@ -14,8 +14,8 @@ async function send(path, { method = 'GET', body } = {}) {
     throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง');
   }
   if (res.ok) return res;
-  const { error } = await res.json().catch(() => ({}));
-  throw Object.assign(new Error(error || `HTTP ${res.status}`), { status: res.status });
+  const data = await res.json().catch(() => ({}));
+  throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status, data });
 }
 
 export const api = async (path, options) => (await send(path, options)).json().catch(() => ({}));

@@ -60,7 +60,7 @@ export const isLow = (item) => item.qty <= 0 || item.qty <= item.low_at;
 const isBlank = (text) => !String(text ?? '').trim();
 const AMOUNT = 'ใส่ตัวเลข 0 ขึ้นไป ทศนิยมไม่เกิน 3 ตำแหน่ง';
 const MORE = 'ใส่จำนวนที่มากกว่า 0 ทศนิยมไม่เกิน 3 ตำแหน่ง';
-export const useKey = (use) => JSON.stringify([Number(use.menu_item_id), use.option_group ?? '', use.option_choice ?? '']);
+export const useKey = (use) => JSON.stringify([Number(use.menu_item_id), use.option_choice_id || [use.option_group || '', use.option_choice || '']]);
 
 // What is wrong with a thing in stock, as { field: message }.
 export function stockItemErrors(item) {

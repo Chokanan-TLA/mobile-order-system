@@ -8,7 +8,7 @@ const BASE = [
     name TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0
   )`,
-  // options: [{ name, required, max, choices: [{ name, price }] }]
+  // options: [{ name, required, max, choices: [{ id, name, price }] }]
   `CREATE TABLE IF NOT EXISTS menu_items (
     id SERIAL PRIMARY KEY,
     category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
@@ -416,6 +416,35 @@ export const MIGRATIONS = [
       // What there was when the thing was added, always its first line, is a kind of its own.
       `UPDATE stock_changes c SET kind = 'start' WHERE kind = 'count'
        AND NOT EXISTS (SELECT 1 FROM stock_changes b WHERE b.shop_id = c.shop_id AND b.stock_item_id = c.stock_item_id AND b.id < c.id)`,
+    ],
+  },
+  {
+    // What a choice takes from the stock hangs on an id, and no longer on its
+    // name: see choices.js. The version before ignores the ids, and a dish that it
+    // saves loses them.
+    id: '014-choice-ids',
+    busy: ['menu_items', 'stock_uses'],
+    sql: [
+      `UPDATE menu_items SET options = (
+         SELECT jsonb_agg(g.value || jsonb_build_object('choices', (
+           SELECT COALESCE(jsonb_agg(c.value || jsonb_build_object('id', gen_random_uuid()) ORDER BY c.n), '[]')
+           FROM jsonb_array_elements(g.value->'choices') WITH ORDINALITY c(value, n))) ORDER BY g.n)
+         FROM jsonb_array_elements(options) WITH ORDINALITY g(value, n))
+       WHERE options <> '[]'`,
+      // '' = every time. The names stay, to say which choice it was once that is gone.
+      `ALTER TABLE stock_uses ADD COLUMN option_choice_id TEXT NOT NULL DEFAULT ''`,
+      // A choice that had been renamed already gets an id that nothing has: the
+      // stock page says that it is gone.
+      `UPDATE stock_uses u SET option_choice_id = COALESCE((
+         SELECT c->>'id' FROM menu_items i, jsonb_array_elements(i.options) g, jsonb_array_elements(g->'choices') c
+         WHERE i.shop_id = u.shop_id AND i.id = u.menu_item_id AND g->>'name' = u.option_group AND c->>'name' = u.option_choice LIMIT 1
+       ), gen_random_uuid()::text) WHERE option_group <> ''`,
+      // Unique by name until now.
+      `DO $$ DECLARE rule TEXT; BEGIN
+         SELECT conname INTO STRICT rule FROM pg_constraint WHERE conrelid = 'stock_uses'::regclass AND contype = 'u';
+         EXECUTE format('ALTER TABLE stock_uses DROP CONSTRAINT %I', rule);
+       END $$`,
+      'CREATE UNIQUE INDEX stock_uses_choice_idx ON stock_uses(shop_id, stock_item_id, menu_item_id, option_choice_id)',
     ],
   },
 ];
