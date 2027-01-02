@@ -1,7 +1,7 @@
 // What a shop has in stock, and what each dish takes from it when it is ordered.
 // Something that no dish uses only changes by hand.
 // Every function takes `db`, the database as one shop sees it (inShop in db.js).
-import { changeError, parseAmount, round3, STOCK_GROUPS, STOCK_KINDS, stockItemErrors, unitLocked } from '../shared/stock.js';
+import { changeError, parseAmount, reasonErrors, round3, STOCK_GROUPS, STOCK_KINDS, stockItemErrors, unitLocked } from '../shared/stock.js';
 import { httpError } from './pricing.js';
 
 const HISTORY = 100;
@@ -24,11 +24,11 @@ const hold = async (db, ids) => (await db.query(
 
 // A line in the history, in the units the thing has right now. They may change
 // later, and the line stays what it was.
-async function note(db, item, kind, { change = 0, left = item.qty, orderId = null, by = null, text = '', details = null }) {
+async function note(db, item, kind, { change = 0, left = item.qty, orderId = null, by = null, text = '', reason = null, details = null }) {
   await db.query(
-    `INSERT INTO stock_changes (shop_id, stock_item_id, kind, change, left_after, order_id, by_name, note, unit, pack_name, pack_size, details, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp())`,
-    [db.shopId, item.id, kind, change, left, orderId, by, text, item.unit, item.pack_name, item.pack_size, details && JSON.stringify(details)]);
+    `INSERT INTO stock_changes (shop_id, stock_item_id, kind, change, left_after, order_id, by_name, note, unit, pack_name, pack_size, details, reason, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,clock_timestamp())`,
+    [db.shopId, item.id, kind, change, left, orderId, by, text, item.unit, item.pack_name, item.pack_size, details && JSON.stringify(details), reason]);
 }
 
 // Saves a new amount together with the line in the history that explains it.
@@ -181,7 +181,7 @@ export async function addStockItem(db, body, by) {
     `INSERT INTO stock_items (shop_id, name, category, unit, pack_name, pack_size, low_at, stops_sale)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [db.shopId, ...fields]));
   await saveUses(db, id, uses);
-  await setQty(db, await itemById(db, id), qty, 'count', { by });
+  await setQty(db, await itemById(db, id), qty, 'start', { by });
   return itemById(db, id);
 }
 
@@ -268,11 +268,12 @@ export async function changeStock(db, itemId, body, by) {
   const item = await holdInUse(db, itemId);
   const kind = String(body?.kind ?? '');
   if (!STOCK_KINDS.includes(kind)) throw httpError(400, 'ประเภทการปรับสต็อกไม่ถูกต้อง');
-  const problem = changeError(item, kind, body.qty);
+  const [text, reason] = [trimmed(body.note, 200), kind === 'out' ? String(body.reason ?? '') : null];
+  const problem = changeError(item, kind, body.qty) || Object.values(reasonErrors(kind, reason, text))[0];
   if (problem) throw httpError(400, problem);
   const n = parseAmount(body.qty);
   const left = round3({ in: item.qty + n, out: item.qty - n, count: n }[kind]);
-  await setQty(db, item, left, kind, { by, text: trimmed(body.note, 200) });
+  await setQty(db, item, left, kind, { by, text, reason });
   return { ...item, qty: left };
 }
 
@@ -280,7 +281,7 @@ export async function changeStock(db, itemId, body, by) {
 export async function stockHistory(db, itemId) {
   const item = await itemById(db, itemId);
   const { rows } = await db.query(
-    `SELECT c.id, c.kind, c.change::float8 AS change, c.left_after::float8 AS left_after, c.by_name, c.note, c.created_at, o.order_no,
+    `SELECT c.id, c.kind, c.change::float8 AS change, c.left_after::float8 AS left_after, c.by_name, c.note, c.reason, c.created_at, o.order_no,
        c.unit, c.pack_name, c.pack_size::float8 AS pack_size, c.unit_estimated, c.details
      FROM stock_changes c LEFT JOIN orders o ON o.id = c.order_id AND o.shop_id = c.shop_id
      WHERE c.shop_id = $1 AND c.stock_item_id = $2 ORDER BY c.id DESC LIMIT ${HISTORY}`, [db.shopId, item.id]);

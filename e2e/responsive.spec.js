@@ -69,6 +69,9 @@ for (const [width, height] of SIZES) {
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'ปรับสต็อก' }).first().click();
       await check(page, 'changing the stock');
+      await page.getByRole('button', { name: 'ตัดออก' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'บันทึก' }).click();
+      await check(page, 'taking out of the stock, with what is missing');
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'ประวัติ' }).first().click();
       await expect(page.locator('.stock-moves li').first()).toBeVisible();

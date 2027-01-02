@@ -19,7 +19,7 @@ const add = async (name, unit, qty, uses = [], more = {}) => {
   assert.equal(status, 201, body.error);
   return body.id;
 };
-const change = (id, kind, qty, note) => post(`/admin/stock/${id}/moves`, { kind, qty, note });
+const change = (id, kind, qty, note, reason = 'ของเสีย') => post(`/admin/stock/${id}/moves`, { kind, qty, note, reason });
 const left = async (id) => (await get('/admin/stock')).find((i) => i.id === id).qty;
 const seen = async (name) => (await get(`/tables/${table.token}/menu`)).items.find((i) => i.name === name);
 const buy = (...items) => post('/orders', { tableToken: table.token, items: items.map(([name, qty, choices = { 0: [0], 1: [0] }]) => ({ menuItemId: dish[name], qty, choices })) });
@@ -33,7 +33,7 @@ test('beer comes in by the case and goes by the bottle, and the history says who
   const [item] = await get('/admin/stock');
   assert.deepEqual([item.qty, item.pack_name, item.pack_size, item.low_at, item.last_in, item.category], [50, 'ลัง', 12, 12, 60, 'เครื่องดื่ม']);
   assert.deepEqual((await get(`/admin/stock/${beer}/moves`)).map((m) => [m.kind, m.change, m.left_after, m.note, m.by_name]), [
-    ['count', -5, 50, '', 'owner'], ['out', -5, 55, 'แตก', 'owner'], ['in', 60, 60, '', 'owner'], ['count', 0, 0, '', 'owner'],
+    ['count', -5, 50, '', 'owner'], ['out', -5, 55, 'แตก', 'owner'], ['in', 60, 60, '', 'owner'], ['start', 0, 0, '', 'owner'],
   ]);
   for (const [kind, qty] of [['in', 0], ['in', -1], ['in', ''], ['in', 9_999_999], ['out', 51], ['count', 'x'], ['order', 1], ['', 1]]) {
     assert.equal((await change(beer, kind, qty)).status, 400, `${kind} ${qty}`);
@@ -196,7 +196,7 @@ test('the unit stays what it is, and another size of the pack changes neither th
   assert.deepEqual([status, body.qty, body.unit, body.pack_size], [200, 4, 'ชิ้น', 4]);
   const moves = await get(`/admin/stock/${id}/moves`);
   assert.deepEqual(moves.map((m) => [m.kind, inPacks(m, m.change), inPacks(m, m.left_after)]), [
-    ['edit', '0 ชิ้น', '1 กล่อง'], ['out', '-1 กล่อง 9 ชิ้น', '4 ชิ้น'], ['count', '2 กล่อง 3 ชิ้น', '2 กล่อง 3 ชิ้น'],
+    ['edit', '0 ชิ้น', '1 กล่อง'], ['out', '-1 กล่อง 9 ชิ้น', '4 ชิ้น'], ['start', '2 กล่อง 3 ชิ้น', '2 กล่อง 3 ชิ้น'],
   ]);
   assert.ok(moves.every((m) => m.unit_estimated === false));
 });
@@ -250,7 +250,7 @@ test('what is not used any more keeps its history, touches nothing, and can come
   assert.equal((await post(`/admin/stock/${id}/restore`)).status, 409);
   assert.deepEqual([(await get('/admin/stock')).map((i) => i.id), await low()], [[id], 1]);
   assert.deepEqual((await get(`/admin/stock/${id}/moves`)).map((m) => [m.kind, m.change, m.by_name]), [
-    ['restore', 0, 'owner'], ['retire', 0, 'owner'], ['order', -1, null], ['count', 1, 'owner'],
+    ['restore', 0, 'owner'], ['retire', 0, 'owner'], ['order', -1, null], ['start', 1, 'owner'],
   ]);
 });
 
@@ -269,4 +269,21 @@ test('the same name saved twice at the same moment: one is kept', async () => {
   const twice = await Promise.all([1, 2].map(() => post('/admin/stock', { name: 'เกลือ', unit: 'ถุง' })));
   assert.deepEqual(twice.map((a) => a.status).sort(), [201, 409]);
   assert.match(twice.find((a) => a.status === 409).body.error, /มี "เกลือ" ในสต็อกอยู่แล้ว/);
+});
+
+test('taking something out needs a reason, and another reason a note; the history says both', async () => {
+  const id = await add('ไข่', 'ฟอง', 10);
+  for (const [reason, note, says] of [['', 'แตก', /เลือกเหตุผล/], [null, '', /เลือกเหตุผล/], ['หิว', 'แตก', /เลือกเหตุผล/], ['อื่นๆ', ' ', /ใส่หมายเหตุ/]]) {
+    const { status, body } = await change(id, 'out', 1, note, reason);
+    assert.equal(status, 400);
+    assert.match(body.error, says);
+  }
+  assert.equal(await left(id), 10);
+  assert.match((await change(id, 'out', 11)).body.error, /มีอยู่แค่ 10 ฟอง/);
+  await change(id, 'out', 1, '', 'ใช้ในครัว');
+  await change(id, 'out', 2, 'แจกเพื่อนบ้าน', 'อื่นๆ');
+  await change(id, 'in', 5, '', 'ของเสีย'); // only asked when something goes out
+  assert.deepEqual((await get(`/admin/stock/${id}/moves`)).map((m) => [m.kind, m.change, m.reason, m.note]), [
+    ['in', 5, null, ''], ['out', -2, 'อื่นๆ', 'แจกเพื่อนบ้าน'], ['out', -1, 'ใช้ในครัว', ''], ['start', 10, null, ''],
+  ]);
 });

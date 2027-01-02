@@ -223,7 +223,7 @@ const CASES = {
   'DELETE /admin/stock/:id': about('stock'),
   'POST /admin/stock/:id/restore': all(async (mine) => { await as(mine.shop, 'DELETE', `/admin/stock/${mine.stock.id}`); }, about('stock', {})),
   'GET /admin/stock/:id/moves': all(about('stock'), shows((mine) => `/admin/stock/${mine.stock.id}/moves`)),
-  'POST /admin/stock/:id/moves': all(about('stock', { kind: 'count', qty: 7 }), about('stock', { kind: 'in', qty: 7 }), about('stock', { kind: 'out', qty: 7 })),
+  'POST /admin/stock/:id/moves': all(about('stock', { kind: 'count', qty: 7 }), about('stock', { kind: 'in', qty: 7 }), about('stock', { kind: 'out', qty: 7, reason: 'ของเสีย' })),
   'GET /admin/tables': shows(() => '/admin/tables'),
   'POST /admin/tables': adds(() => ({ name: 'โต๊ะใหม่' }), 'tables'),
   'PUT /admin/tables/:id': about('table', { name: 'ชื่อโต๊ะใหม่' }),

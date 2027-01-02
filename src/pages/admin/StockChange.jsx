@@ -5,7 +5,7 @@ import { alertDialog } from '../../components/Dialog.jsx';
 import Modal from '../../components/Modal.jsx';
 import { toast } from '../../components/Toast.jsx';
 import { useFormErrors } from '../../useFormErrors.jsx';
-import { changeError, inPacks, round3, totalOf } from '../../../shared/stock.js';
+import { changeError, inPacks, OUT_REASONS, reasonErrors, round3, totalOf } from '../../../shared/stock.js';
 import AmountInput, { NO_AMOUNT } from './AmountInput.jsx';
 
 const KINDS = [['in', 'รับเข้า', 'ซื้อมาเท่าไร'], ['out', 'ตัดออก', 'เสีย หาย หรือใช้ไปเท่าไร'], ['count', 'นับใหม่', 'นับได้จริงเท่าไร']];
@@ -14,11 +14,13 @@ const KINDS = [['in', 'รับเข้า', 'ซื้อมาเท่า�
 export default function StockChange({ item, onClose, onSaved }) {
   const [kind, setKind] = useState('in');
   const [amount, setAmount] = useState(NO_AMOUNT);
+  const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const total = totalOf(item, amount);
   const problem = changeError(item, kind, total);
-  const errors = useFormErrors(problem ? { qty: problem } : {});
+  const errors = useFormErrors({ ...(problem ? { qty: problem } : {}), ...reasonErrors(kind, reason, note) });
+  const tooMuch = kind === 'out' && total > item.qty; // said while it is typed
   const after = { in: item.qty + total, out: item.qty - total, count: total }[kind];
 
   const save = async (e) => {
@@ -26,7 +28,7 @@ export default function StockChange({ item, onClose, onSaved }) {
     if (!errors.check(e)) return;
     setSaving(true);
     try {
-      const saved = await api(`/admin/stock/${item.id}/moves`, { method: 'POST', body: { kind, qty: total, note } });
+      const saved = await api(`/admin/stock/${item.id}/moves`, { method: 'POST', body: { kind, qty: total, note, reason } });
       toast(`${item.name}: เหลือ ${inPacks(saved, saved.qty)}`);
       onSaved();
     } catch (err) {
@@ -51,13 +53,24 @@ export default function StockChange({ item, onClose, onSaved }) {
         {KINDS.map(([key, label]) => <button key={key} type="button" aria-pressed={kind === key} onClick={() => setKind(key)}>{label}</button>)}
       </div>
       <div className="field">
-        <AmountInput label={KINDS.find(([key]) => key === kind)[2]} item={item} value={amount} error={errors.input('qty')} onChange={setAmount} autoFocus />
-        {errors.message('qty')}
+        <AmountInput label={KINDS.find(([key]) => key === kind)[2]} item={item} value={amount} error={tooMuch ? { 'aria-invalid': true, 'aria-describedby': 'stock-too-much' } : errors.input('qty')} onChange={setAmount} autoFocus />
+        {tooMuch ? <small id="stock-too-much" role="alert" className="field-error">{problem}</small> : errors.message('qty')}
       </div>
       <p>ตอนนี้เหลือ {inPacks(item, item.qty)}{!problem && <> เปลี่ยนเป็น <strong>{inPacks(item, round3(after))}</strong></>}</p>
+      {kind === 'out' && (
+        <label className="field">
+          <span>เหตุผล *</span>
+          <select value={reason} {...errors.input('reason')} onChange={(e) => setReason(e.target.value)}>
+            <option value="">— เลือกเหตุผล —</option>
+            {OUT_REASONS.map((r) => <option key={r}>{r}</option>)}
+          </select>
+          {errors.message('reason')}
+        </label>
+      )}
       <label className="field">
-        <span>หมายเหตุ (ไม่บังคับ)</span>
-        <input maxLength={200} placeholder="เช่น ของมาส่งรอบเช้า" value={note} onChange={(e) => setNote(e.target.value)} />
+        <span>{kind === 'out' && reason === OUT_REASONS.at(-1) ? 'หมายเหตุ *' : 'หมายเหตุ (ไม่บังคับ)'}</span>
+        <input maxLength={200} placeholder={kind === 'in' ? 'เช่น ของมาส่งรอบเช้า' : ''} value={note} {...errors.input('note')} onChange={(e) => setNote(e.target.value)} />
+        {errors.message('note')}
       </label>
     </Modal>
   );

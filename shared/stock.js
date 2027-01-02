@@ -2,6 +2,8 @@
 // of chilli. Everything is counted in its own `unit`. A bigger one that it is
 // bought in (`pack_name`, 1 pack = `pack_size` units) is only for people.
 export const STOCK_KINDS = ['in', 'out', 'count'];
+// Why something was taken out by hand. The last one needs a note that says more.
+export const OUT_REASONS = ['ของเสีย', 'ของหาย', 'ใช้ในครัว', 'อื่นๆ'];
 export const STOCK_GROUPS = ['ของสด', 'เครื่องดื่ม', 'เครื่องปรุง', 'ของแห้ง', 'อื่นๆ'];
 export const MAX_STOCK = 9_999_999;
 
@@ -87,6 +89,13 @@ export function changeError(item, kind, qty) {
   if (!(n > 0)) return MORE;
   if (kind === 'out' && n > item.qty) return `มีอยู่แค่ ${inPacks(item, Math.max(0, item.qty))} ถ้าของจริงไม่ตรง ให้เลือก "นับใหม่"`;
   return item.qty + n > MAX_STOCK ? 'จำนวนมากเกินไป' : '';
+}
+
+// What is missing to say why, as { field: message }.
+export function reasonErrors(kind, reason, note) {
+  if (kind !== 'out') return {};
+  if (!OUT_REASONS.includes(reason)) return { reason: 'เลือกเหตุผลที่ตัดออก' };
+  return reason === OUT_REASONS.at(-1) && isBlank(note) ? { note: 'ใส่หมายเหตุว่าตัดออกเพราะอะไร' } : {};
 }
 
 // What was typed in packs and units together, in units; '' when both are empty

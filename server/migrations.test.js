@@ -146,11 +146,13 @@ test('the history from before it kept units gets those of today, marked as a gue
   const thing = (shop_id, name) => add(db, 'stock_items', { shop_id, name, category: 'ของสด', unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, qty: 5 });
   await db.rows(`INSERT INTO shops (slug) VALUES ('second')`);
   const ids = [await thing(1, 'Cola'), await thing(1, 'cola'), await thing(2, 'Cola')];
-  for (const [i, id] of ids.entries()) await add(db, 'stock_changes', { shop_id: i < 2 ? 1 : 2, stock_item_id: id, kind: 'in', change: 5, left_after: 5 });
+  for (const [i, id] of ids.entries()) await add(db, 'stock_changes', { shop_id: i < 2 ? 1 : 2, stock_item_id: id, kind: 'count', change: 5, left_after: 5 });
+  await add(db, 'stock_changes', { shop_id: 1, stock_item_id: ids[0], kind: 'count', change: 0, left_after: 5 });
   await migrate(db.client);
 
   assert.deepEqual(await db.rows('SELECT stock_item_id, unit, pack_name, pack_size::float8, unit_estimated, change::float8 FROM stock_changes ORDER BY id'),
-    ids.map((id) => ({ stock_item_id: id, unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, unit_estimated: true, change: 5 })));
+    [...ids, ids[0]].map((id, i) => ({ stock_item_id: id, unit: 'ขวด', pack_name: 'ลัง', pack_size: 12, unit_estimated: true, change: i < 3 ? 5 : 0 })));
+  assert.deepEqual((await db.rows('SELECT kind FROM stock_changes ORDER BY id')).map((c) => c.kind), ['start', 'start', 'start', 'count'], 'only the first line of each');
   // Two of the same name could not both stay; the other shop has nothing to do with it.
   assert.deepEqual(await db.rows('SELECT name, qty::float8, retired_at FROM stock_items ORDER BY id'),
     ['Cola', `cola (${ids[1]})`, 'Cola'].map((name) => ({ name, qty: 5, retired_at: null })));

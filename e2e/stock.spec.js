@@ -64,7 +64,7 @@ test('beer by the case: added, sold by the bottle, bought again, and retired', a
   await expect(beer).toContainText('รับเข้าล่าสุด 5 ลัง');
 
   await beer.getByRole('button', { name: 'ประวัติ' }).click();
-  await expect(dialog(page).locator('li')).toHaveText([/รับเข้า.*ของมาส่ง.*\+5 ลัง.*5 ลัง 10 ขวด/, /ลูกค้าสั่ง #\d+.*-5 ขวด.*10 ขวด/, /นับใหม่.*1 ลัง 3 ขวด/]);
+  await expect(dialog(page).locator('li')).toHaveText([/รับเข้า.*ของมาส่ง.*\+5 ลัง.*5 ลัง 10 ขวด/, /ลูกค้าสั่ง #\d+.*-5 ขวด.*10 ขวด/, /ยอดเริ่มต้น.*1 ลัง 3 ขวด/]);
   await page.keyboard.press('Escape');
 
   await beer.getByRole('button', { name: 'แก้ไข' }).click();
@@ -84,11 +84,33 @@ test('beer by the case: added, sold by the bottle, bought again, and retired', a
   await page.getByLabel('กลุ่ม').selectOption('retired');
   const old = beer.first(); // the newest is not known, others were retired by other tests
   await old.getByRole('button', { name: 'ประวัติ' }).click();
-  await expect(dialog(page).locator('li')).toHaveText([/เลิกใช้/, /แก้ไขรายการหน่วยใหญ่: จาก 1 ลัง = 12 ขวด เป็น 1 ลัง = 35 ขวด/, /\+5 ลัง/, /-5 ขวด/, /1 ลัง 3 ขวด/]);
+  await expect(dialog(page).locator('li')).toHaveText([/เลิกใช้/, /แก้ไขรายการหน่วยใหญ่: จาก 1 ลัง = 12 ขวด เป็น 1 ลัง = 35 ขวด/, /\+5 ลัง/, /-5 ขวด/, /ยอดเริ่มต้น/]);
   await page.keyboard.press('Escape');
   await old.getByRole('button', { name: 'นำ เบียร์ กลับมาใช้' }).click();
   await page.getByLabel('กลุ่ม').selectOption('all');
   await expect(beer.locator('.stock-left')).toContainText('2 ลัง');
+});
+
+test('taking out says at once when it is too much, and asks why', async ({ page, request }) => {
+  await stock(request, 'น้ำขวด', 3, 'น้ำเปล่า');
+  await openAdmin(page, '/admin/stock');
+  await row(page, 'น้ำขวด').getByRole('button', { name: 'ปรับสต็อก' }).click();
+  await dialog(page).getByRole('button', { name: 'ตัดออก' }).click();
+  const amount = dialog(page).getByLabel('เสีย หาย หรือใช้ไปเท่าไร (ขวด)');
+  await amount.fill('4');
+  await expect(dialog(page).getByRole('alert')).toContainText('มีอยู่แค่ 3 ขวด');
+  await amount.fill('2');
+  await expect(dialog(page).getByRole('alert')).toHaveCount(0);
+  await save(page);
+  await expect(dialog(page)).toContainText('เลือกเหตุผลที่ตัดออก');
+  await dialog(page).getByLabel('เหตุผล').selectOption('อื่นๆ');
+  await save(page);
+  await expect(dialog(page)).toContainText('ใส่หมายเหตุว่าตัดออกเพราะอะไร');
+  await dialog(page).getByLabel('หมายเหตุ').fill('แจกลูกค้า');
+  await save(page);
+  await expect(row(page, 'น้ำขวด').locator('.stock-left')).toHaveText('เหลือ 1 ขวด');
+  await row(page, 'น้ำขวด').getByRole('button', { name: 'ประวัติ' }).click();
+  await expect(dialog(page).locator('li').first()).toHaveText(/ตัดออก: อื่นๆ.*แจกลูกค้า.*-2 ขวด/);
 });
 
 test('a plate takes from the stock only with the choice that uses it', async ({ page, request }) => {

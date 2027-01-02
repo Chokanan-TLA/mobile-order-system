@@ -407,6 +407,17 @@ export const MIGRATIONS = [
       'CREATE UNIQUE INDEX stock_items_name_idx ON stock_items(shop_id, lower(name)) WHERE retired_at IS NULL',
     ],
   },
+  {
+    id: '013-stock-reasons',
+    busy: ['stock_changes'],
+    sql: [
+      // One of OUT_REASONS in shared/stock.js, for 'out' only. NULL: from before it was asked.
+      'ALTER TABLE stock_changes ADD COLUMN reason TEXT',
+      // What there was when the thing was added, always its first line, is a kind of its own.
+      `UPDATE stock_changes c SET kind = 'start' WHERE kind = 'count'
+       AND NOT EXISTS (SELECT 1 FROM stock_changes b WHERE b.shop_id = c.shop_id AND b.stock_item_id = c.stock_item_id AND b.id < c.id)`,
+    ],
+  },
 ];
 
 const isEmpty = async (db) =>

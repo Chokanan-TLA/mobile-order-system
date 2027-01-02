@@ -5,7 +5,7 @@ import Modal from '../../components/Modal.jsx';
 import Skeleton from '../../components/Skeleton.jsx';
 import { editLines, inPacks } from '../../../shared/stock.js';
 
-const WHAT = { in: 'รับเข้า', out: 'ตัดออก', count: 'นับใหม่', order: 'ลูกค้าสั่ง', return: 'คืนจากออเดอร์ที่ยกเลิก', edit: 'แก้ไขรายการ', retire: 'เลิกใช้', restore: 'นำกลับมาใช้' };
+const WHAT = { start: 'ยอดเริ่มต้น', in: 'รับเข้า', out: 'ตัดออก', count: 'นับใหม่', order: 'ลูกค้าสั่ง', return: 'คืนจากออเดอร์ที่ยกเลิก', edit: 'แก้ไขรายการ', retire: 'เลิกใช้', restore: 'นำกลับมาใช้' };
 const NO_AMOUNT = ['edit', 'retire', 'restore'];
 
 // Every line in the units of its moment, not in those the item has now.
@@ -19,7 +19,7 @@ export default function StockHistory({ item, onClose }) {
           {moves.map((m) => (
             <li key={m.id}>
               <div className="grow">
-                <div>{WHAT[m.kind]}{m.order_no && ` ${orderNumber(m)}`}</div>
+                <div>{WHAT[m.kind]}{m.reason && `: ${m.reason}`}{m.order_no && ` ${orderNumber(m)}`}</div>
                 {m.details && editLines(m).map((line) => <div key={line} className="small">{line}</div>)}
                 <div className="muted small">{[dateTime(m.created_at), m.by_name, m.note, m.unit_estimated && 'หน่วยเป็นค่าประมาณ'].filter(Boolean).join(' · ')}</div>
               </div>
